@@ -4249,6 +4249,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-channel",
+ "board-editor",
+ "board-model",
  "gpui-kit",
  "mdedit-core",
  "mdedit-markdown",

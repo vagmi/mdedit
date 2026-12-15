@@ -3,6 +3,8 @@
 //! without, the board starts empty and isn't saved. `--dark` starts dark.
 
 use board_editor::NoHost;
+use board_editor::Input;
+use board_editor::action::BoardAction;
 use board_editor::fonts::FontStack;
 use board_editor::view::{BoardEvent, BoardView, assets::Icons};
 use board_model::file::BoardFile;
@@ -44,8 +46,18 @@ impl Demo {
 }
 
 impl Render for Demo {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(self.board.clone())
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // the Edit menu runs the board's own actions (the keys go to the board directly)
+        let run = |a: BoardAction| move |this: &mut Demo, window: &mut Window, cx: &mut Context<Demo>| {
+            this.board.update(cx, |b, cx| b.send(Input::Action(a.clone()), window, cx));
+        };
+        let (copy, cut, paste, all) = (run(BoardAction::Copy), run(BoardAction::Cut), run(BoardAction::Paste), run(BoardAction::SelectAll));
+        div().size_full()
+            .on_action(cx.listener(move |this, _: &Copy, window, cx| copy(this, window, cx)))
+            .on_action(cx.listener(move |this, _: &Cut, window, cx| cut(this, window, cx)))
+            .on_action(cx.listener(move |this, _: &Paste, window, cx| paste(this, window, cx)))
+            .on_action(cx.listener(move |this, _: &SelectAll, window, cx| all(this, window, cx)))
+            .child(self.board.clone())
     }
 }
 
@@ -64,6 +76,10 @@ fn main() {
         gpui_kit::init(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+        cx.set_menus(vec![
+            Menu::new("Board").items([MenuItem::action("Quit", Quit)]),
+            Menu::new("Edit").items([MenuItem::action("Cut", Cut), MenuItem::action("Copy", Copy), MenuItem::action("Paste", Paste), MenuItem::action("Select All", SelectAll)]),
+        ]);
         let opts = WindowOptions { window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(820.)), cx))), ..Default::default() };
         gpui_kit::open_window(opts, cx, move |window, cx| {
             let fonts = Rc::new(FontStack::new());
@@ -87,4 +103,4 @@ fn main() {
     });
 }
 
-gpui_kit::actions!(board_demo, [Quit]);
+gpui_kit::actions!(board_demo, [Quit, Copy, Cut, Paste, SelectAll]);

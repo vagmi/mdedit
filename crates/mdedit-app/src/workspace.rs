@@ -28,9 +28,11 @@ use crate::palette::Palette;
 use crate::quick_open::{Choice, QuickOpen};
 use crate::search_panel::{SearchEvent, SearchPanel};
 use crate::{
-    CloseTab, CloseVault, CommandPalette, CycleView, NewFolder, NewNote, OpenFolder, QuickOpenFile,
-    Quit, Save, SearchVault, ShowEditor, ShowFiles, ShowLinks, ShowPreview, ShowSplit, ShowTags,
+    CloseTab, CloseVault, CommandPalette, CycleView, NewFolder, NewNote, NextTab, OpenFolder,
+    PreviousTab, QuickOpenFile, Quit, Save, SearchVault, ShowEditor, ShowFiles, ShowLinks,
+    ShowPreview, ShowSplit, ShowTags,
 };
+use anyhow::Context as _;
 
 /// What the sidebar shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -383,7 +385,13 @@ impl Workspace {
         let (text, hash) = self.vault.read_note(&path)?;
         let vault = self.vault.clone();
         let names = self.names.clone();
-        let doc = cx.new(|cx| Doc::new(vault, path, text, hash, names, window, cx));
+        let doc = if crate::doc::is_board(&path) {
+            let file = board_model::file::BoardFile::from_file(&text)
+                .with_context(|| format!("{path} doesn't read as an Excalidraw board"))?;
+            cx.new(|cx| Doc::new_board(vault, path, file, hash, names, cx))
+        } else {
+            cx.new(|cx| Doc::new(vault, path, text, hash, names, window, cx))
+        };
         let subscription = cx.subscribe_in(
             &doc,
             window,
@@ -407,12 +415,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !path.to_lowercase().ends_with(".md") {
-            if let Ok(abs) = paths::to_abs(self.vault.root(), path) {
-                cx.open_with_system(&abs);
-            }
-            return;
-        }
         self.open_path(path, window, cx);
         if let Some(line) = line
             && let Some(doc) = self.active.and_then(|ix| self.docs.get(ix)).cloned()
@@ -422,7 +424,14 @@ impl Workspace {
         }
     }
 
+    /// Opens `path` in a tab (notes and boards), else with the system's app.
     pub fn open_path(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::doc::opens_in_tab(path) {
+            if let Ok(abs) = paths::to_abs(self.vault.root(), path) {
+                cx.open_with_system(&abs);
+            }
+            return;
+        }
         if let Some(ix) = self.position_of(path, cx) {
             self.activate(ix, window, cx);
             return;
@@ -523,7 +532,7 @@ impl Workspace {
                 }
             }
             LinkTarget::File { path } => match paths::to_abs(self.vault.root(), &path) {
-                Ok(abs) if abs.exists() => cx.open_with_system(&abs),
+                Ok(abs) if abs.exists() => self.open_path(&path, window, cx),
                 _ => notify_error(window, cx, format!("No file at {path}")),
             },
             LinkTarget::External(url) => cx.open_url(&url),
@@ -666,8 +675,8 @@ impl Workspace {
     fn set_view(&mut self, mode: Option<ViewMode>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(doc) = self.active.and_then(|ix| self.docs.get(ix)).cloned() {
             doc.update(cx, |doc, cx| {
-                let mode = mode.unwrap_or_else(|| doc.mode().next());
-                doc.set_mode(mode, window, cx);
+                let Some(current) = doc.mode() else { return };
+                doc.set_mode(mode.unwrap_or_else(|| current.next()), window, cx);
             });
         }
     }
@@ -739,6 +748,8 @@ impl Workspace {
             ("New folder".into(), Box::new(NewFolder)),
             ("Save".into(), Box::new(Save)),
             ("Close tab".into(), Box::new(CloseTab)),
+            ("Next tab".into(), Box::new(NextTab)),
+            ("Previous tab".into(), Box::new(PreviousTab)),
             ("Layout: editor only".into(), Box::new(ShowEditor)),
             ("Layout: editor and preview".into(), Box::new(ShowSplit)),
             ("Layout: preview only".into(), Box::new(ShowPreview)),
@@ -791,6 +802,24 @@ impl Workspace {
 
     fn on_show_tags(&mut self, _: &ShowTags, window: &mut Window, cx: &mut Context<Self>) {
         self.show_sidebar(SidebarView::Tags, window, cx);
+    }
+
+    /// The tab `step` places along, wrapping around at the ends.
+    fn cycle_tab(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let n = self.docs.len() as isize;
+        if n == 0 {
+            return;
+        }
+        let at = self.active.map_or(0, |i| i as isize);
+        self.activate((at + step).rem_euclid(n) as usize, window, cx);
+    }
+
+    fn on_next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.cycle_tab(1, window, cx);
+    }
+
+    fn on_previous_tab(&mut self, _: &PreviousTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.cycle_tab(-1, window, cx);
     }
 
     fn on_close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -1181,7 +1210,12 @@ impl Workspace {
         TabBar::new("tabs")
             .when_some(self.active, |bar, ix| bar.selected_index(ix))
             .children(tabs)
-            .suffix(self.render_view_switch(cx))
+            .when(
+                self.active
+                    .and_then(|ix| self.docs.get(ix))
+                    .is_some_and(|d| !d.read(cx).is_board()),
+                |bar| bar.suffix(self.render_view_switch(cx)),
+            )
             .on_click(cx.listener(|this, ix: &usize, window, cx| this.activate(*ix, window, cx)))
     }
 
@@ -1192,7 +1226,7 @@ impl Workspace {
         let current = self
             .active
             .and_then(|ix| self.docs.get(ix))
-            .map(|doc| doc.read(cx).mode());
+            .and_then(|doc| doc.read(cx).mode());
         let button = |id: &'static str, icon: Lucide, tip: &'static str, mode: ViewMode| {
             Button::new(id)
                 .ghost()
@@ -1271,6 +1305,8 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::on_new_note))
             .on_action(cx.listener(Self::on_new_folder))
             .on_action(cx.listener(Self::on_close_tab))
+            .on_action(cx.listener(Self::on_next_tab))
+            .on_action(cx.listener(Self::on_previous_tab))
             .on_action(cx.listener(Self::on_show_editor))
             .on_action(cx.listener(Self::on_show_split))
             .on_action(cx.listener(Self::on_show_preview))

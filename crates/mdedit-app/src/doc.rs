@@ -1,9 +1,13 @@
-//! One open note: its editor, save state and reaction to changes on disk.
+//! One open file in a tab: a note (its editor and preview) or an Excalidraw
+//! board (`board_editor::view::BoardView`), with the save state and the
+//! reaction to changes on disk they share.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use board_editor::view::{BoardEvent, BoardView};
+use board_model::file::BoardFile;
 use gpui_kit::base::input::{
     RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, TextDecoration,
     TextDecorationCollection,
@@ -20,6 +24,7 @@ use mdedit_core::{DiskCheck, NameIndex, Vault, paths};
 use mdedit_markdown::{
     ImageRef, LinkTarget, classify_image, classify_link, frontmatter_range, rewrite_wikilinks,
 };
+use std::rc::Rc;
 
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(1000);
 const PREVIEW_DELAY: Duration = Duration::from_millis(120);
@@ -53,10 +58,34 @@ enum External {
     Deleted,
 }
 
+/// Whether a path opens as a board.
+pub fn is_board(path: &str) -> bool {
+    path.to_lowercase().ends_with(".excalidraw")
+}
+
+/// Whether a path opens in a tab (else with the system's app).
+pub fn opens_in_tab(path: &str) -> bool {
+    path.to_lowercase().ends_with(".md") || is_board(path)
+}
+
+thread_local! {
+    /// The board fonts, shared by every board (shaping and width caches).
+    static BOARD_FONTS: Rc<board_editor::fonts::FontStack> = Rc::new(board_editor::fonts::FontStack::new());
+}
+
+/// What a tab holds.
+enum Body {
+    Note(Note),
+    Board {
+        view: Entity<BoardView>,
+        _subscription: Subscription,
+    },
+}
+
 pub struct Doc {
     vault: Vault,
     path: String,
-    editor: Entity<EditorState>,
+    body: Body,
     /// Hash of what we last read from or wrote to disk.
     disk_hash: String,
     dirty: bool,
@@ -65,6 +94,11 @@ pub struct Doc {
     autosave: Option<Task<()>>,
     /// Note names for resolving wikilinks; replaced when the vault changes.
     names: Arc<NameIndex>,
+}
+
+/// A note's editor and preview.
+struct Note {
+    editor: Entity<EditorState>,
     /// The note's text with wikilinks rewritten, as last rendered.
     preview: SharedString,
     preview_update: Option<Task<()>>,
@@ -113,16 +147,8 @@ impl Doc {
                 editor.create_range_decorations_collection(Vec::new(), cx),
             )
         });
-        let mut this = Self {
-            vault,
-            path,
+        let note = Note {
             editor,
-            disk_hash: hash,
-            dirty: false,
-            external: None,
-            save_error: None,
-            autosave: None,
-            names,
             preview,
             preview_update: None,
             mode: ViewMode::Split,
@@ -131,8 +157,82 @@ impl Doc {
             frontmatter_fill,
             _subscription: subscription,
         };
+        let mut this = Self {
+            vault,
+            path,
+            body: Body::Note(note),
+            disk_hash: hash,
+            dirty: false,
+            external: None,
+            save_error: None,
+            autosave: None,
+            names,
+        };
         this.refresh_frontmatter(cx);
         this
+    }
+
+    /// A board tab over the `.excalidraw` file as read.
+    pub fn new_board(
+        vault: Vault,
+        path: String,
+        file: BoardFile,
+        hash: String,
+        names: Arc<NameIndex>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let fonts = BOARD_FONTS.with(Rc::clone);
+        let dark = cx.theme().is_dark();
+        let view = cx.new(|cx| {
+            let mut v = BoardView::new(file, fonts, Rc::new(board_editor::NoHost), cx);
+            v.set_dark(dark, cx);
+            v
+        });
+        let subscription = cx.subscribe(&view, |this, _, event: &BoardEvent, cx| match event {
+            BoardEvent::Changed => {
+                this.dirty = true;
+                this.schedule_autosave(cx);
+                cx.notify();
+            }
+            BoardEvent::OpenLink(url) => cx.open_url(url),
+            BoardEvent::Exit | BoardEvent::Request(_) => {}
+        });
+        Self {
+            vault,
+            path,
+            body: Body::Board {
+                view,
+                _subscription: subscription,
+            },
+            disk_hash: hash,
+            dirty: false,
+            external: None,
+            save_error: None,
+            autosave: None,
+            names,
+        }
+    }
+
+    fn note(&self) -> Option<&Note> {
+        match &self.body {
+            Body::Note(n) => Some(n),
+            Body::Board { .. } => None,
+        }
+    }
+
+    fn note_mut(&mut self) -> Option<&mut Note> {
+        match &mut self.body {
+            Body::Note(n) => Some(n),
+            Body::Board { .. } => None,
+        }
+    }
+
+    /// What a save writes: the note's text, or the board as a file.
+    fn contents(&self, cx: &App) -> String {
+        match &self.body {
+            Body::Note(n) => n.editor.read(cx).value().to_string(),
+            Body::Board { view, .. } => view.read(cx).file().file_json(),
+        }
     }
 
     pub fn path(&self) -> &str {
@@ -144,17 +244,23 @@ impl Doc {
         name.strip_suffix(".md").unwrap_or(name)
     }
 
+    pub fn is_board(&self) -> bool {
+        matches!(self.body, Body::Board { .. })
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.dirty
     }
 
     /// Focuses the editor, or the preview when the editor is hidden.
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mode == ViewMode::Preview {
-            self.preview_focus.focus(window, cx);
-        } else {
-            self.editor
-                .update(cx, |editor, cx| editor.focus(window, cx));
+        match &self.body {
+            Body::Board { view, .. } => {
+                let focus = view.read(cx).focus_handle().clone();
+                focus.focus(window, cx);
+            }
+            Body::Note(n) if n.mode == ViewMode::Preview => n.preview_focus.focus(window, cx),
+            Body::Note(n) => n.editor.update(cx, |editor, cx| editor.focus(window, cx)),
         }
     }
 
@@ -170,21 +276,24 @@ impl Doc {
     /// Moves the cursor to the start of 0-based `line`, showing the editor
     /// if only the preview was visible.
     pub fn go_to_line(&mut self, line: u32, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mode == ViewMode::Preview {
-            self.mode = ViewMode::Split;
+        let Some(n) = self.note_mut() else { return };
+        if n.mode == ViewMode::Preview {
+            n.mode = ViewMode::Split;
         }
-        self.editor.update(cx, |editor, cx| {
+        n.editor.update(cx, |editor, cx| {
             editor.set_cursor_position(gpui_kit::base::input::Position::new(line, 0), window, cx)
         });
         cx.notify();
     }
 
-    pub fn mode(&self) -> ViewMode {
-        self.mode
+    /// The note's layout; None for a board (always the canvas).
+    pub fn mode(&self) -> Option<ViewMode> {
+        self.note().map(|n| n.mode)
     }
 
     pub fn set_mode(&mut self, mode: ViewMode, window: &mut Window, cx: &mut Context<Self>) {
-        self.mode = mode;
+        let Some(n) = self.note_mut() else { return };
+        n.mode = mode;
         self.focus(window, cx);
         cx.notify();
     }
@@ -196,16 +305,21 @@ impl Doc {
     }
 
     fn schedule_preview(&mut self, cx: &mut Context<Self>) {
-        self.preview_update = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PREVIEW_DELAY).await;
             this.update(cx, |this, cx| this.refresh_preview(cx)).ok();
-        }));
+        });
+        if let Some(n) = self.note_mut() {
+            n.preview_update = Some(task);
+        }
     }
 
     fn refresh_preview(&mut self, cx: &mut Context<Self>) {
-        self.preview_update = None;
-        let text = self.editor.read(cx).value();
-        self.preview = render_source(&text, &self.names, &self.path);
+        let (names, path) = (self.names.clone(), self.path.clone());
+        let Some(n) = self.note_mut() else { return };
+        n.preview_update = None;
+        let text = n.editor.read(cx).value();
+        n.preview = render_source(&text, &names, &path);
         self.refresh_frontmatter(cx);
         cx.notify();
     }
@@ -213,7 +327,10 @@ impl Doc {
     /// Re-marks the frontmatter in the editor. Decorations follow edits by
     /// themselves; this picks up a block that was added, removed or resized.
     fn refresh_frontmatter(&mut self, cx: &mut Context<Self>) {
-        let range = frontmatter_range(&self.editor.read(cx).value());
+        let Body::Note(n) = &mut self.body else {
+            return;
+        };
+        let range = frontmatter_range(&n.editor.read(cx).value());
         let theme = cx.theme();
         let (muted, fill) = (theme.muted_foreground, theme.muted.opacity(0.6));
         match range {
@@ -228,12 +345,12 @@ impl Doc {
                 let fill = RangeDecoration::new(range)
                     .with_style(RangeDecorationStyle::Fill)
                     .with_color(fill);
-                self.frontmatter_text.set(vec![text], cx);
-                self.frontmatter_fill.set(vec![fill], cx);
+                n.frontmatter_text.set(vec![text], cx);
+                n.frontmatter_fill.set(vec![fill], cx);
             }
             None => {
-                self.frontmatter_text.clear(cx);
-                self.frontmatter_fill.clear(cx);
+                n.frontmatter_text.clear(cx);
+                n.frontmatter_fill.clear(cx);
             }
         }
     }
@@ -242,7 +359,7 @@ impl Doc {
     /// means "keep mine".
     pub fn save(&mut self, cx: &mut Context<Self>) -> anyhow::Result<()> {
         self.autosave = None;
-        let text = self.editor.read(cx).value();
+        let text = self.contents(cx);
         let result = self.vault.write_note(&self.path, &text);
         match &result {
             Ok(hash) => {
@@ -295,8 +412,21 @@ impl Doc {
     }
 
     fn load(&mut self, text: String, hash: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.editor
-            .update(cx, |editor, cx| editor.set_value(text, window, cx));
+        match &self.body {
+            Body::Note(n) => n
+                .editor
+                .update(cx, |editor, cx| editor.set_value(text, window, cx)),
+            Body::Board { view, .. } => match BoardFile::from_file(&text) {
+                // the scene comes in as a collaborator's: no undo step, the view kept
+                Ok(file) => view.update(cx, |v, cx| v.reload(&file, window, cx)),
+                Err(err) => {
+                    self.save_error = Some(format!(
+                        "The board on disk doesn't read as Excalidraw: {err:#}"
+                    ));
+                    return;
+                }
+            },
+        }
         self.disk_hash = hash;
         self.dirty = false;
         self.external = None;
@@ -317,16 +447,25 @@ impl Doc {
         let _ = self.save(cx);
     }
 
+    fn kind(&self) -> &'static str {
+        if self.is_board() { "board" } else { "note" }
+    }
+
     fn render_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let theme = cx.theme();
         let (message, can_take): (SharedString, bool) = match (&self.external, &self.save_error) {
             (Some(External::Changed { .. }), _) => (
-                "This note changed on disk while you were editing it.".into(),
+                format!(
+                    "This {} changed on disk while you were editing it.",
+                    self.kind()
+                )
+                .into(),
                 true,
             ),
-            (Some(External::Deleted), _) => {
-                ("This note was deleted or moved on disk.".into(), false)
-            }
+            (Some(External::Deleted), _) => (
+                format!("This {} was deleted or moved on disk.", self.kind()).into(),
+                false,
+            ),
             (None, Some(err)) => (format!("Could not save: {err}").into(), false),
             (None, None) => return None,
         };
@@ -367,22 +506,22 @@ impl Doc {
 }
 
 impl Doc {
-    fn render_editor(&self) -> impl IntoElement {
+    fn render_editor(n: &Note) -> impl IntoElement {
         div()
             .size_full()
             .px_4()
             .py_2()
-            .child(Editor::new(&self.editor).bordered(false).h_full())
+            .child(Editor::new(&n.editor).bordered(false).h_full())
     }
 
-    fn render_preview(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_preview(&self, n: &Note, cx: &mut Context<Self>) -> impl IntoElement {
         let root: PathBuf = self.vault.root().to_path_buf();
         let remote_images = self.vault.config().preview.remote_images;
         let image_note = self.path.clone();
         let link_note = self.path.clone();
         let this = cx.entity().downgrade();
 
-        let view = TextView::markdown(("preview", cx.entity_id()), self.preview.clone())
+        let view = TextView::markdown(("preview", cx.entity_id()), n.preview.clone())
             // YAML frontmatter as a key/value table. A fixed parser revision
             // lets the view keep its parsed document between frames.
             .markdown_extensions(
@@ -412,7 +551,7 @@ impl Doc {
 
         div()
             .id(("preview-pane", cx.entity_id()))
-            .track_focus(&self.preview_focus)
+            .track_focus(&n.preview_focus)
             .size_full()
             .px_6()
             .py_4()
@@ -423,21 +562,30 @@ impl Doc {
 
 impl Render for Doc {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = match self.mode {
-            ViewMode::Editor => self.render_editor().into_any_element(),
-            ViewMode::Preview => self.render_preview(cx).into_any_element(),
-            ViewMode::Split => h_resizable(("doc-split", cx.entity_id()))
-                .child(resizable_panel().child(self.render_editor()))
-                .child(
-                    resizable_panel().child(
-                        div()
-                            .size_full()
-                            .border_l_1()
-                            .border_color(cx.theme().border)
-                            .child(self.render_preview(cx)),
-                    ),
-                )
-                .into_any_element(),
+        let body = match &self.body {
+            Body::Board { view, .. } => {
+                // the board follows the app's appearance
+                let dark = cx.theme().is_dark();
+                let view = view.clone();
+                view.update(cx, |v, cx| v.set_dark(dark, cx));
+                view.into_any_element()
+            }
+            Body::Note(n) => match n.mode {
+                ViewMode::Editor => Self::render_editor(n).into_any_element(),
+                ViewMode::Preview => self.render_preview(n, cx).into_any_element(),
+                ViewMode::Split => h_resizable(("doc-split", cx.entity_id()))
+                    .child(resizable_panel().child(Self::render_editor(n)))
+                    .child(
+                        resizable_panel().child(
+                            div()
+                                .size_full()
+                                .border_l_1()
+                                .border_color(cx.theme().border)
+                                .child(self.render_preview(n, cx)),
+                        ),
+                    )
+                    .into_any_element(),
+            },
         };
         v_flex()
             .size_full()

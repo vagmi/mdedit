@@ -113,13 +113,22 @@ impl Images {
     pub fn sweep(&mut self, window: &mut Window) { for im in self.trash.drain(..) { let _ = window.drop_image(im); } }
 }
 
+/// The system fonts, loaded the first time an SVG has text.
+static SVG_FONTS: std::sync::LazyLock<resvg::usvg::FontdbResolver> = std::sync::LazyLock::new(resvg::usvg::FontdbResolver::system);
+
+/// An SVG parsed, its text drawn with the system's fonts (as a browser would).
+pub fn svg_tree(bytes: &[u8]) -> Option<resvg::usvg::Tree> {
+    let resolvers = resvg::usvg::Resolvers { font: &*SVG_FONTS, ..Default::default() };
+    resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default(), &resolvers).ok()
+}
+
 /// A data URL's picture as straight RGBA; SVG rasterized (at most 2048 on
 /// the long edge) and, dark, through the theme filter.
 fn decode(fd: &FileData, dark: bool) -> Option<Src> {
     let (bytes, ext) = board_model::file::data_url_bytes(fd.data_url.as_deref()?)?;
     let svg = ext == "svg";
     if svg {
-        let tree = resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default()).ok()?;
+        let tree = svg_tree(&bytes)?;
         let s = tree.size();
         let k = (2048. / s.width().max(s.height())).min(4.);
         let (w, h) = (((s.width() * k).ceil() as u32).max(1), ((s.height() * k).ceil() as u32).max(1));

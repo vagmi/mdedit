@@ -204,6 +204,15 @@ impl BoardView {
         self.send(Input::Pinch { at, delta: ev.delta as f64 }, window, cx);
     }
 
+    /// Files dropped on the canvas: the pictures among them go in where they fell.
+    fn drop_files(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.local(window.mouse_position());
+        let files: Vec<(String, Vec<u8>)> = paths.paths().iter().filter_map(|p| Some((p.file_name()?.to_string_lossy().into_owned(), std::fs::read(p).ok()?))).collect();
+        if files.is_empty() { return; }
+        window.focus(&self.focus, cx);
+        self.send(Input::Drop { at, files }, window, cx);
+    }
+
     // ---- keys
 
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -285,7 +294,7 @@ fn write_clipboard(c: ClipboardData, cx: &mut App) {
 
 /// A copy as PNG: the SVG at 2×, the scene in its `tEXt` chunk.
 fn svg_to_png(svg: &str, scene: &str) -> Option<Vec<u8>> {
-    let tree = resvg::usvg::Tree::from_data(svg.as_bytes(), &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default()).ok()?;
+    let tree = paint::svg_tree(svg.as_bytes())?;
     let s = tree.size();
     let (w, h) = ((s.width() * 2.).ceil() as u32, (s.height() * 2.).ceil() as u32);
     let mut pm = resvg::tiny_skia::Pixmap::new(w.max(1), h.max(1))?;
@@ -355,6 +364,7 @@ impl Render for BoardView {
             .overflow_hidden()
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key_down(ev, window, cx)))
             .on_key_up(cx.listener(|this, ev: &KeyUpEvent, window, cx| this.key_up(ev, window, cx)))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
             .on_modifiers_changed(cx.listener(|this, ev: &ModifiersChangedEvent, window, cx| this.send(Input::Modifiers(mods(&ev.modifiers)), window, cx)))
             .child(canvas_el)
             .children(chrome::render(self, window, cx))

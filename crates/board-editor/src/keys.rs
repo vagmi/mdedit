@@ -162,10 +162,26 @@ fn matches(binding: &str, key: &str, m: Mods) -> bool {
         Some((a, b)) => (a, b),
         None => ("", binding),
     };
-    if !k.eq_ignore_ascii_case(key) { return false; }
     let has = |n: &str| mods.split('-').any(|p| p == n);
+    // a shifted character is its key with shift, however it was written
+    let (bk, bshift) = unshift(k, has("shift"));
+    let (ek, eshift) = unshift(key, m.shift);
+    if !bk.eq_ignore_ascii_case(ek) { return false; }
     let ctrl_is_cmd = !cfg!(target_os = "macos");
-    has("cmd") == m.ctrl_or_cmd() && has("shift") == m.shift && has("alt") == m.alt && (ctrl_is_cmd || has("ctrl") == m.ctrl)
+    has("cmd") == m.ctrl_or_cmd() && bshift == eshift && has("alt") == m.alt && (ctrl_is_cmd || has("ctrl") == m.ctrl)
+}
+
+/// The US layout's shifted characters as (key, shift): gpui reports ⇧1 as
+/// `!` without shift, the DOM as `!` with it, and the table writes either.
+fn unshift(key: &str, shift: bool) -> (&str, bool) {
+    const PAIRS: [(&str, &str); 21] = [
+        ("!", "1"), ("@", "2"), ("#", "3"), ("$", "4"), ("%", "5"), ("^", "6"), ("&", "7"), ("*", "8"), ("(", "9"), (")", "0"),
+        ("_", "-"), ("+", "="), ("{", "["), ("}", "]"), ("|", "\\"), (":", ";"), ("\"", "'"), ("<", ","), (">", "."), ("?", "/"), ("~", "`"),
+    ];
+    match PAIRS.iter().find(|(s, _)| *s == key) {
+        Some((_, base)) => (base, true),
+        None => (key, shift),
+    }
 }
 
 fn lookup(me: &Editor, key: &str, m: Mods) -> Option<Act> {
@@ -375,5 +391,27 @@ mod tests {
         assert!(!matches("escape", "escape", mods("s")));
         assert!(matches("?", "?", mods("")));
         assert!(matches("shift-?", "?", mods("s")));
+    }
+
+    /// gpui on macOS reports shift with punctuation as the shifted
+    /// character, shift dropped; the DOM keeps shift. Both match either way
+    /// the table writes a binding.
+    #[test]
+    fn shifted_characters_match_both_spellings() {
+        // ⇧1 (zoom to fit): gpui "!" without shift, DOM "!" with shift
+        assert!(matches("shift-1", "!", mods("")));
+        assert!(matches("shift-1", "!", mods("s")));
+        assert!(matches("shift-!", "!", mods("")));
+        assert!(matches("shift-1", "1", mods("s")));
+        // ⇧= zooms in; plain = doesn't
+        assert!(matches("shift-=", "+", mods("")));
+        assert!(!matches("shift-=", "=", mods("")));
+        // ⌘⇧> (font size up), gpui "cmd->"
+        assert!(matches("cmd-shift-.", ">", mods("c")));
+        assert!(matches("cmd-shift->", ">", mods("c")));
+        // ⌘- is not ⌘_
+        assert!(matches("cmd--", "-", mods("c")));
+        assert!(!matches("cmd--", "_", mods("c")));
+        assert!(matches("shift--", "_", mods("")));
     }
 }

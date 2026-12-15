@@ -22,6 +22,8 @@ actions!(
         NewNote,
         NewFolder,
         CloseTab,
+        NextTab,
+        PreviousTab,
         ShowEditor,
         ShowSplit,
         ShowPreview,
@@ -52,6 +54,12 @@ fn main() {
                 KeyBinding::new("cmd-n", NewNote, None),
                 KeyBinding::new("cmd-shift-n", NewFolder, None),
                 KeyBinding::new("cmd-w", CloseTab, None),
+                // gpui reports shift with punctuation as the shifted character
+                // (⌘⇧] arrives as `cmd-}` on a US layout): bind both spellings
+                KeyBinding::new("cmd-shift-]", NextTab, None),
+                KeyBinding::new("cmd-}", NextTab, None),
+                KeyBinding::new("cmd-shift-[", PreviousTab, None),
+                KeyBinding::new("cmd-{", PreviousTab, None),
                 KeyBinding::new("cmd-e", CycleView, None),
                 KeyBinding::new("cmd-o", QuickOpenFile, None),
                 KeyBinding::new("cmd-p", CommandPalette, None),
@@ -77,6 +85,9 @@ fn main() {
                     MenuItem::action("Open File…", QuickOpenFile),
                     MenuItem::action("Command Palette…", CommandPalette),
                     MenuItem::action("Search in Vault", SearchVault),
+                    MenuItem::separator(),
+                    MenuItem::action("Next Tab", NextTab),
+                    MenuItem::action("Previous Tab", PreviousTab),
                 ]),
                 Menu::new("View").items([
                     MenuItem::action("Files", ShowFiles),
