@@ -1,11 +1,18 @@
 mod app;
+mod dialogs;
+mod doc;
 mod welcome;
 mod workspace;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
-actions!(mdedit, [Quit, OpenFolder, CloseVault]);
+actions!(
+    mdedit,
+    [
+        Quit, OpenFolder, CloseVault, Save, NewNote, NewFolder, CloseTab
+    ]
+);
 
 fn main() {
     // `mdedit [folder]` opens the folder as a vault straight away.
@@ -20,12 +27,21 @@ fn main() {
                 KeyBinding::new("cmd-q", Quit, None),
                 KeyBinding::new("cmd-shift-o", OpenFolder, None),
                 KeyBinding::new("cmd-shift-w", CloseVault, None),
+                KeyBinding::new("cmd-s", Save, None),
+                KeyBinding::new("cmd-n", NewNote, None),
+                KeyBinding::new("cmd-shift-n", NewFolder, None),
+                KeyBinding::new("cmd-w", CloseTab, None),
             ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.set_menus(vec![
                 Menu::new("mdedit").items([MenuItem::action("Quit mdedit", Quit)]),
                 Menu::new("File").items([
+                    MenuItem::action("New Note", NewNote),
+                    MenuItem::action("New Folder", NewFolder),
+                    MenuItem::action("Save", Save),
+                    MenuItem::separator(),
                     MenuItem::action("Open Folder…", OpenFolder),
+                    MenuItem::action("Close Tab", CloseTab),
                     MenuItem::action("Close Vault", CloseVault),
                 ]),
             ]);

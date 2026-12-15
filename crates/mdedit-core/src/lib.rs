@@ -1,8 +1,17 @@
-//! UI-independent core of mdedit: vaults, recent vaults and (later) the file
-//! tree, watcher, buffers, index and change journal.
+//! UI-independent core of mdedit: vaults, vault-relative paths, the file
+//! tree, file operations, the watcher and per-vault workspace state.
 
+pub mod fs_ops;
+pub mod paths;
 pub mod recent;
+pub mod tree;
 pub mod vault;
+pub mod watcher;
+pub mod workspace_state;
 
+pub use fs_ops::{DiskCheck, content_hash};
 pub use recent::RecentVaults;
+pub use tree::Node;
 pub use vault::{Vault, VaultConfig, VaultError};
+pub use watcher::{VaultEvent, VaultWatcher};
+pub use workspace_state::WorkspaceState;

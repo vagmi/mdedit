@@ -108,7 +108,8 @@ impl MdeditApp {
                     eprintln!("mdedit: could not save recent vaults: {err:#}");
                 }
                 window.set_window_title(&vault.name());
-                self.screen = Screen::Vault(cx.new(|_| Workspace::new(vault)));
+                self.leave_vault(cx);
+                self.screen = Screen::Vault(cx.new(|cx| Workspace::new(vault, window, cx)));
             }
             Err(err) => self.error = Some(err.to_string().into()),
         }
@@ -117,7 +118,15 @@ impl MdeditApp {
 
     fn close_vault(&mut self, _: &CloseVault, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.screen, Screen::Vault(_)) {
+            self.leave_vault(cx);
             self.show_welcome(window, cx);
+        }
+    }
+
+    /// Saves unsaved notes of the open vault before it is replaced.
+    fn leave_vault(&mut self, cx: &mut Context<Self>) {
+        if let Screen::Vault(ws) = &self.screen {
+            ws.update(cx, |ws, cx| ws.save_all(cx));
         }
     }
 

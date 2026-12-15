@@ -7,6 +7,12 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 dirs.workspace = true
+hex.workspace = true
+ignore.workspace = true
+notify.workspace = true
+notify-debouncer-full.workspace = true
+sha2.workspace = true
+trash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
