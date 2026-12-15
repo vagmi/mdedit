@@ -4,16 +4,22 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::base::input::{
+    RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, TextDecoration,
+    TextDecorationCollection,
+};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent};
-use gpui_kit::component::text::TextView;
+use gpui_kit::component::text::{MarkdownExtensions, TextView};
 use gpui_kit::component::{
     ActiveTheme as _, Sizable as _, h_flex, h_resizable, resizable_panel, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use mdedit_core::{DiskCheck, NameIndex, Vault, paths};
-use mdedit_markdown::{ImageRef, LinkTarget, classify_image, classify_link, rewrite_wikilinks};
+use mdedit_markdown::{
+    ImageRef, LinkTarget, classify_image, classify_link, frontmatter_range, rewrite_wikilinks,
+};
 
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(1000);
 const PREVIEW_DELAY: Duration = Duration::from_millis(120);
@@ -65,6 +71,9 @@ pub struct Doc {
     mode: ViewMode,
     /// Focus target in preview-only mode, so window actions keep working.
     preview_focus: FocusHandle,
+    /// Dims the YAML frontmatter in the editor (text colour and background).
+    frontmatter_text: TextDecorationCollection,
+    frontmatter_fill: RangeDecorationCollection,
     _subscription: Subscription,
 }
 
@@ -98,7 +107,13 @@ impl Doc {
                     cx.notify();
                 }
             });
-        Self {
+        let (frontmatter_text, frontmatter_fill) = editor.update(cx, |editor, cx| {
+            (
+                editor.create_decorations_collection(Vec::new(), cx),
+                editor.create_range_decorations_collection(Vec::new(), cx),
+            )
+        });
+        let mut this = Self {
             vault,
             path,
             editor,
@@ -112,8 +127,12 @@ impl Doc {
             preview_update: None,
             mode: ViewMode::Split,
             preview_focus: cx.focus_handle(),
+            frontmatter_text,
+            frontmatter_fill,
             _subscription: subscription,
-        }
+        };
+        this.refresh_frontmatter(cx);
+        this
     }
 
     pub fn path(&self) -> &str {
@@ -187,7 +206,36 @@ impl Doc {
         self.preview_update = None;
         let text = self.editor.read(cx).value();
         self.preview = render_source(&text, &self.names, &self.path);
+        self.refresh_frontmatter(cx);
         cx.notify();
+    }
+
+    /// Re-marks the frontmatter in the editor. Decorations follow edits by
+    /// themselves; this picks up a block that was added, removed or resized.
+    fn refresh_frontmatter(&mut self, cx: &mut Context<Self>) {
+        let range = frontmatter_range(&self.editor.read(cx).value());
+        let theme = cx.theme();
+        let (muted, fill) = (theme.muted_foreground, theme.muted.opacity(0.6));
+        match range {
+            Some(range) => {
+                let text = TextDecoration::new(
+                    range.clone(),
+                    HighlightStyle {
+                        color: Some(muted),
+                        ..Default::default()
+                    },
+                );
+                let fill = RangeDecoration::new(range)
+                    .with_style(RangeDecorationStyle::Fill)
+                    .with_color(fill);
+                self.frontmatter_text.set(vec![text], cx);
+                self.frontmatter_fill.set(vec![fill], cx);
+            }
+            None => {
+                self.frontmatter_text.clear(cx);
+                self.frontmatter_fill.clear(cx);
+            }
+        }
     }
 
     /// Writes the editor's text to disk. Clears any pending conflict: saving
@@ -253,6 +301,8 @@ impl Doc {
         self.dirty = false;
         self.external = None;
         self.autosave = None;
+        // Re-render the preview and re-mark the frontmatter for the new text.
+        self.refresh_preview(cx);
     }
 
     fn take_theirs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -333,6 +383,14 @@ impl Doc {
         let this = cx.entity().downgrade();
 
         let view = TextView::markdown(("preview", cx.entity_id()), self.preview.clone())
+            // YAML frontmatter as a key/value table. A fixed parser revision
+            // lets the view keep its parsed document between frames.
+            .markdown_extensions(
+                MarkdownExtensions::default()
+                    .frontmatter()
+                    .plugin(crate::properties::PropertiesPlugin)
+                    .parser_revision(1),
+            )
             .selectable(true)
             .scrollable(true)
             .image_source(move |uri| {

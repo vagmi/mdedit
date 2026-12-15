@@ -30,7 +30,9 @@ pub fn find_wikilinks(source: &str) -> Vec<WikiLink> {
     if !source.contains("[[") {
         return found;
     }
-    let skip = code_ranges(source);
+    let mut skip = code_ranges(source);
+    // Rewriting inside frontmatter would corrupt the YAML.
+    skip.extend(crate::frontmatter::frontmatter_range(source));
     let mut last = 0;
     let mut search = 0;
     while let Some(at) = source[search..].find("[[") {
@@ -182,6 +184,15 @@ mod tests {
     fn leaves_code_and_malformed_links_alone() {
         let src = "`[[Plan]]` and\n\n```\n[[Plan]]\n```\n\n[[ unclosed and [[]]";
         assert_eq!(rewrite_wikilinks(src, resolve), src);
+    }
+
+    #[test]
+    fn leaves_frontmatter_alone() {
+        let src = "---\nrelated: \"[[Plan]]\"\n---\nSee [[Plan]]";
+        assert_eq!(
+            rewrite_wikilinks(src, resolve),
+            "---\nrelated: \"[[Plan]]\"\n---\nSee [Plan](mdedit://note/projects/My%20Plan.md)"
+        );
     }
 
     #[test]

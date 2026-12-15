@@ -3,6 +3,7 @@ mod assets;
 mod dialogs;
 mod doc;
 mod palette;
+mod properties;
 mod quick_open;
 mod search_panel;
 mod welcome;
