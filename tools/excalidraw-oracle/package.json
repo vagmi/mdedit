@@ -1,0 +1,25 @@
+{
+  "name": "excalidraw-oracle",
+  "private": true,
+  "description": "Runs upstream Excalidraw to produce the goldens board-model and board-editor are tested against (docs/excalidraw-support.md \u00a77).",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@excalidraw/common": "0.18.0-0d9da45",
+    "@excalidraw/element": "0.18.0-0d9da45",
+    "@excalidraw/excalidraw": "0.18.0-0d9da45",
+    "@excalidraw/math": "0.18.0-0d9da45",
+    "@excalidraw/sloppy": "0.18.0-0d9da45",
+    "esbuild": "0.25.12",
+    "jsdom": "26.1.0",
+    "roughjs": "4.6.4"
+  },
+  "scripts": {
+    "build": "node lib/build.mjs",
+    "gen:rough": "node gen/rough.mjs sloppy ../../crates/board-model/tests/fixtures/oracle/rough.json",
+    "gen:format": "node gen/format.mjs ../../crates/board-model/tests/fixtures/corpus ../../crates/board-model/tests/fixtures/oracle/format",
+    "gen": "npm run build && npm run gen:rough && npm run gen:format"
+  }
+}

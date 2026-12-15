@@ -1,0 +1,34 @@
+[package]
+name = "board-model"
+description = "The Excalidraw board model: elements, scene, geometry, editing algorithms, undo, rough.js, .excalidraw files and SVG export. No UI."
+version.workspace = true
+edition.workspace = true
+# Ported from Excalidraw (MIT) by quiet-md (MIT): see README.md and THIRD_PARTY.md.
+license = "MIT"
+keywords = ["excalidraw", "whiteboard", "diagram", "rough"]
+categories = ["graphics", "parser-implementations"]
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.22"
+html5ever = "0.27"
+markup5ever_rcdom = "0.3"
+miniz_oxide = "0.9"
+regex = "1"
+rustc-hash = "2.1"
+# float_roundtrip: numbers read from a file are written back unchanged.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha1_smol = "1"
+unicode-normalization = "0.1"
+unicode-width = "0.2"
+web-time = "1"
+
+# Style lints that fight the ported code's deliberate shape, as in quiet-md.
+[lints.clippy]
+type_complexity = "allow"
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+large_enum_variant = "allow"
+field_reassign_with_default = "allow"
+wrong_self_convention = "allow"
+unusual_byte_groupings = "allow"
