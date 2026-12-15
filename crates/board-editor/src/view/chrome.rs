@@ -166,10 +166,14 @@ fn choices<T: PartialEq + Copy + 'static>(id: &str, opts: &[(T, &str, &str)], cu
 
 fn properties(me: &mut BoardView, window: &mut Window, cx: &mut Context<BoardView>) -> Option<impl IntoElement + use<>> {
     let ed = &me.editor;
-    if ed.text.is_some() && ed.app.editing_text_element.is_none() { return None; }
     let tool = ed.tool();
     let tt = tool_type(tool);
-    let sel: Vec<Element> = ed.selected_elements().into_iter().cloned().collect();
+    // the text being edited counts as selected (upstream keeps its panel up)
+    let editing = ed.app.editing_text_element.as_deref().and_then(|id| ed.scene.get_non_deleted_element(id));
+    let sel: Vec<Element> = match editing {
+        Some(t) => vec![t.clone()],
+        None => ed.selected_elements().into_iter().cloned().collect(),
+    };
     if sel.is_empty() && tt.is_none() { return None; }
     let els = ed.elements();
     let a = &ed.app;
@@ -245,7 +249,7 @@ fn properties(me: &mut BoardView, window: &mut Window, cx: &mut Context<BoardVie
     }).0.clone();
     if !me.editor.sliding() { slider.update(cx, |s, cx| s.set_value(op as f32, window, cx)); }
     col = col.child(section(&format!("Opacity {}", op.round()), Slider::new(&slider), cx));
-    if !sel.is_empty() {
+    if !sel.is_empty() && editing.is_none() {
         let layers = h_flex().gap_0p5()
             .child(action_button("send-back", "send-to-back", "Send to back", BoardAction::Layer(Layer::Back), cx))
             .child(action_button("send-backward", "send-backward", "Send backward — ⌘[", BoardAction::Layer(Layer::Backward), cx))
