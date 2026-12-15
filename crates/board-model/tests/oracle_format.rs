@@ -1,6 +1,6 @@
 //! `.excalidraw` files read and written back, against upstream at the pin
 //! (docs/excalidraw-support.md §7.2): each file in `fixtures/corpus/` goes
-//! through `Board::from_file` and `file_json`, and must come out as upstream's
+//! through `BoardFile::from_file` and `file_json`, and must come out as upstream's
 //! `restoreElements` / `restoreAppState` / `serializeAsJSON` write it
 //! (`fixtures/oracle/format/`, made by tools/excalidraw-oracle `gen/format.mjs`).
 //!
@@ -14,48 +14,20 @@
 //! port and the pin, phase B1.5). The test fails on any difference not listed,
 //! and on any listed one that has gone, so the list only ever shrinks.
 
-use board_model::whiteboard::Board;
+mod common;
+
+use board_model::file::BoardFile;
+use common::diff;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
 
 const MADE_UP: &[&str] = &["versionNonce", "updated"];
 
-fn diff(path: &str, ours: &Value, theirs: &Value, out: &mut Vec<String>) {
-    match (ours, theirs) {
-        (Value::Number(a), Value::Number(b)) => {
-            let (a, b) = (a.as_f64().unwrap(), b.as_f64().unwrap());
-            if (a - b).abs() > 1e-9 { out.push(format!("{path}: ours {a}, upstream {b}")); }
-        }
-        (Value::Object(a), Value::Object(b)) => {
-            for k in a.keys().chain(b.keys()).collect::<BTreeSet<_>>() {
-                let p = format!("{path}.{k}");
-                match (a.get(k), b.get(k)) {
-                    (Some(x), Some(y)) => diff(&p, x, y, out),
-                    (Some(x), None) => out.push(format!("{p}: only ours ({})", short(x))),
-                    (None, Some(y)) => out.push(format!("{p}: only upstream ({})", short(y))),
-                    (None, None) => unreachable!(),
-                }
-            }
-        }
-        (Value::Array(a), Value::Array(b)) => {
-            if a.len() != b.len() { out.push(format!("{path}: ours {} items, upstream {}", a.len(), b.len())); return; }
-            for (i, (x, y)) in a.iter().zip(b).enumerate() { diff(&format!("{path}[{i}]"), x, y, out); }
-        }
-        (a, b) if a == b => {}
-        (a, b) => out.push(format!("{path}: ours {}, upstream {}", short(a), short(b))),
-    }
-}
-
-fn short(v: &Value) -> String {
-    let s = v.to_string();
-    if s.chars().count() > 60 { format!("{}…", s.chars().take(60).collect::<String>()) } else { s }
-}
-
 /// The differences for one corpus file, as lines `<file> <path>: …`.
 fn differences(name: &str, input: &str, golden: &str) -> Vec<String> {
     let original: Value = serde_json::from_str(input).unwrap();
-    let mut ours: Value = serde_json::from_str(&Board::from_file(input).unwrap().file_json()).unwrap();
+    let mut ours: Value = serde_json::from_str(&BoardFile::from_file(input).unwrap().file_json()).unwrap();
     let mut theirs: Value = serde_json::from_str(golden).unwrap();
     let had_seed: BTreeSet<String> = original["elements"].as_array().into_iter().flatten()
         .filter(|e| e.get("seed").is_some()).filter_map(|e| e["id"].as_str().map(String::from)).collect();

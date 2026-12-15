@@ -313,7 +313,8 @@ pub struct FileData {
     pub id: String,
     pub mime_type: String,
     pub data_url: Option<String>,
-    /// Library-relative path under `.assets/`, ours.
+    /// Where the host keeps the picture as a file (an Obsidian drawing's
+    /// embedded file, a vault path), not Excalidraw's: None in `.excalidraw`.
     pub path: Option<String>,
     pub created: i64,
     pub last_retrieved: Option<i64>,

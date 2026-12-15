@@ -3,7 +3,7 @@
 //! pictures inline as data URLs, board JSON pasted into a document, image export.
 
 use board_model::types::FileData;
-use board_model::whiteboard::{ApproxMeasure, Board, ImageExport, data_url_bytes};
+use board_model::file::{ApproxMeasure, BoardFile, ImageExport, data_url_bytes};
 
 const COM: &str = include_str!("fixtures/board/excalidraw-com.excalidraw");
 
@@ -11,7 +11,7 @@ const COM: &str = include_str!("fixtures/board/excalidraw-com.excalidraw");
 /// magic frame, an SVG picture, locked groups) reads, and comes back out unchanged.
 #[test]
 fn excalidraw_com_scene_round_trips() {
-    let b = Board::from_file(COM).unwrap();
+    let b = BoardFile::from_file(COM).unwrap();
     assert_eq!(b.elements.len(), 8);
     let elbow = &b.elements.iter().find(|e| e.id == "elbow").unwrap().kind;
     assert!(matches!(elbow, board_model::types::Kind::Arrow { elbow: Some(e), .. } if e.fixed_segments.as_ref().is_some_and(|s| s.len() == 1)), "{elbow:?}");
@@ -21,11 +21,11 @@ fn excalidraw_com_scene_round_trips() {
     assert!(b.files["svgfile"].data_url.as_deref().is_some_and(|u| u.starts_with("data:image/svg+xml;base64,")));
     let out = b.file_json();
     assert!(out.contains("\"lockedMultiSelections\": {\n      \"lockgrp\": true\n    }"), "{out}");
-    let again = Board::from_file(&out).unwrap();
+    let again = BoardFile::from_file(&out).unwrap();
     assert_eq!(again, b);
     assert_eq!(again.file_json(), out, "a second pass writes the same bytes");
     // and inside a document
-    let doc = Board::from_scene(&b.scene_json(), 300.).unwrap();
+    let doc = BoardFile::from_scene(&b.scene_json()).unwrap();
     assert_eq!((&doc.elements, &doc.files, &doc.app), (&b.elements, &b.files, &b.app));
 }
 
@@ -33,15 +33,15 @@ fn excalidraw_com_scene_round_trips() {
 /// after the files); a board as new as one writes none of it.
 #[test]
 fn a_documents_board_keeps_its_canvas() {
-    let mut b = Board::default();
+    let mut b = BoardFile::default();
     assert_eq!(b.scene_json(), "{\"elements\":[],\"files\":{}}");
     b.app.view_background_color = "#e7f5ff".into();
     b.app.grid_mode_enabled = true;
     let s = b.scene_json();
     assert_eq!(s, "{\"elements\":[],\"files\":{},\n\"appState\":{\"gridSize\":20,\"gridStep\":5,\"gridModeEnabled\":true,\"viewBackgroundColor\":\"#e7f5ff\",\"lockedMultiSelections\":{}}}");
-    assert_eq!(Board::from_scene(&s, 360.).unwrap(), b);
+    assert_eq!(BoardFile::from_scene(&s).unwrap(), b);
     // a scene from before (no appState) reads as a new board's canvas
-    assert_eq!(Board::from_scene("{\"elements\":[],\"files\":{}}", 360.).unwrap().app, Default::default());
+    assert_eq!(BoardFile::from_scene("{\"elements\":[],\"files\":{}}").unwrap().app, Default::default());
 }
 
 /// Pictures kept as files go inline as data URLs (a copy keeps the path beside it, an
@@ -49,7 +49,7 @@ fn a_documents_board_keeps_its_canvas() {
 #[test]
 fn pictures_go_inline() {
     let read = |p: &str| (p == ".assets/p.png").then(|| b"\x89PNGfake".to_vec());
-    let mut b = Board::default();
+    let mut b = BoardFile::default();
     let file = |id: &str, path: &str| FileData { id: id.into(), mime_type: "image/png".into(), data_url: None, path: Some(path.into()), created: 1, last_retrieved: None, version: None, extra: Default::default() };
     b.files.insert("a".into(), file("a", ".assets/p.png"));
     b.files.insert("gone".into(), file("gone", ".assets/missing.png"));
@@ -70,21 +70,21 @@ fn pictures_go_inline() {
 #[test]
 fn board_json_pasted_into_a_document() {
     let clip = r#"{"type":"excalidraw/clipboard","elements":[{"id":"r","type":"rectangle","x":10,"y":20,"width":30,"height":40}],"files":{}}"#;
-    let b = Board::from_clipboard(clip).unwrap();
+    let b = BoardFile::from_clipboard(clip).unwrap();
     assert_eq!((b.elements.len(), b.elements[0].x), (1, 10.));
     assert_eq!(b.app, Default::default());
-    let file = Board::from_clipboard(COM).unwrap();
+    let file = BoardFile::from_clipboard(COM).unwrap();
     assert_eq!(file.app.view_background_color, "#fff9db");
     assert_eq!(file.files.len(), 2);
     for t in ["hello", "{\"a\":1}", "{\"type\":\"excalidraw/clipboard\",\"elements\":[]}", "{\"type\":\"excalidraw-api/clipboard\",\"elements\":[{\"type\":\"rectangle\"}]}", "[1,2]"] {
-        assert!(Board::from_clipboard(t).is_none(), "{t}");
+        assert!(BoardFile::from_clipboard(t).is_none(), "{t}");
     }
 }
 
 /// The export dialog's SVG: background or not, dark, scale, the scene inside, one frame alone.
 #[test]
 fn image_export_options() {
-    let b = Board::from_file(include_str!("fixtures/board/all-elements.excalidraw")).unwrap();
+    let b = BoardFile::from_file(include_str!("fixtures/board/all-elements.excalidraw")).unwrap();
     let m = ApproxMeasure;
     let plain = b.export_svg(&m, &ImageExport::default());
     assert!(plain.contains(r##"fill="#f8f9fa""##) && plain.contains("<metadata></metadata>"));

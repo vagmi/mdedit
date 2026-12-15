@@ -27,9 +27,13 @@ file names the upstream file it ports. Changes from quiet-md:
   instead of quiet-md's app URLs;
 - the local time zone is set by the host (`clock`);
 - Mermaid conversion is left out (Mermaid text pastes as text);
-- `whiteboard` keeps only the file parts: no document blocks or `.assets`
-  store;
+- `whiteboard` is now `file` (`BoardFile`), with only the file parts: no
+  document blocks, block height or `.assets` store;
 - Xiaolai isn't bundled. Its tests run when `BOARD_MODEL_XIAOLAI` names a copy.
+- files keep deleted elements (`isDeleted: true`), as upstream's Save does,
+  so deletions survive `reconcile`. quiet-md dropped them.
+- new: `reconcile` (upstream's `reconcileElements`) and `obsidian`
+  (Obsidian Excalidraw `.excalidraw.md` drawings, read and written).
 
 See `THIRD_PARTY.md` for the ported projects and fonts, and
 `docs/excalidraw-support.md` in the mdedit repository for the plan.

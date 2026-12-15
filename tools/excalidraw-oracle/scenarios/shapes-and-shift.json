@@ -1,0 +1,12 @@
+{
+  "name": "ellipse with shift (a circle), diamond, select both by box",
+  "note": "upstream starts the selection box on the first move after the press and sizes it on the next, so a box drag needs two moves (as upstream's own selection tests do)",
+  "steps": [
+    {"key": "o"},
+    {"down": [50, 50], "mods": ["shift"]}, {"move": [150, 120], "mods": ["shift"]}, {"up": [150, 120], "mods": ["shift"], "snap": true},
+    {"key": "d"},
+    {"down": [300, 50]}, {"move": [400, 150]}, {"up": [400, 150]},
+    {"key": "v"},
+    {"down": [20, 20]}, {"move": [200, 100]}, {"move": [450, 200], "snap": true}, {"up": [450, 200]}
+  ]
+}

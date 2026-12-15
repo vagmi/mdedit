@@ -1,7 +1,10 @@
 //! A board as a file: a standalone `.excalidraw` file (the official JSON), or
 //! the compact scene JSON (`{"elements":[…],"files":{…}}`) a host can keep
 //! inside another document. Reading goes through `restore`, writing through
-//! `json`; deleted elements are left out, as upstream's export does. From
+//! `json`. Deleted elements are kept, as upstream's files keep them
+//! (`isDeleted: true`, written by its Save from all elements including
+//! deleted ones): a deletion has to outlast an older copy when two copies are
+//! reconciled. Quiet-md dropped them. From
 //! quiet-md's `whiteboard.rs`, without its document blocks and `.assets`
 //! store.
 
@@ -12,46 +15,41 @@ use crate::text_measure::{Font, Measure};
 use crate::types::{Element, FileData};
 use std::collections::BTreeMap;
 
-/// A new block's height in the page, px.
-pub const DEFAULT_HEIGHT: f32 = 360.;
 /// What `.excalidraw` files `file_json` writes say made them (`source`;
 /// upstream writes the page's origin). `file_json_from` takes another.
 pub const FILE_SOURCE: &str = "https://github.com/vagmi/mdedit";
 
-/// One scene: `elements`, `files` and `app` (canvas color, grid, locked
-/// groups), in a document or a `.excalidraw` file. `height` is the block's
-/// height in the page (files ignore it).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Board {
-    /// Non-deleted, in z-order (fractional-index order).
+/// One board as stored: `elements`, `files` and `app` (the canvas color,
+/// grid and locked groups a file keeps), from a `.excalidraw` file or the
+/// compact scene form.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BoardFile {
+    /// Every element, deleted ones included, in z-order (fractional-index
+    /// order). What shows is the non-deleted ones.
     pub elements: Vec<Element>,
     pub files: BTreeMap<String, FileData>,
     pub app: ExportedAppState,
-    pub height: f32,
 }
 
-impl Default for Board {
-    fn default() -> Self { Board { elements: vec![], files: BTreeMap::new(), app: ExportedAppState::default(), height: DEFAULT_HEIGHT } }
-}
-
-impl Board {
-    fn new(elements: Vec<Element>, files: BTreeMap<String, FileData>, app: ExportedAppState, height: f32) -> Board {
-        Board { elements: elements.into_iter().filter(|e| !e.is_deleted).collect(), files, app, height }
+impl BoardFile {
+    fn new(elements: Vec<Element>, files: BTreeMap<String, FileData>, app: ExportedAppState) -> BoardFile {
+        BoardFile { elements, files, app }
     }
 
-    /// The document form (`{"elements":[…],"files":{…}}`); None when it isn't
-    /// scene JSON (the element then stays as it came).
-    pub fn from_scene(json: &str, height: f32) -> Option<Board> {
+    /// The compact scene form (`{"elements":[…],"files":{…}}`, then
+    /// `"appState"` when it differs from a new board's); None when it isn't
+    /// scene JSON.
+    pub fn from_scene(json: &str) -> Option<BoardFile> {
         let d = load_scene(json, &RestoreOpts::load()).ok()?;
-        Some(Board::new(d.elements, d.files, d.app_state, height))
+        Some(BoardFile::new(d.elements, d.files, d.app_state))
     }
 
     pub fn scene_json(&self) -> String { serialize_scene(&self.elements, &self.files, &self.app) }
 
     /// A `.excalidraw` file.
-    pub fn from_file(json: &str) -> anyhow::Result<Board> {
+    pub fn from_file(json: &str) -> anyhow::Result<BoardFile> {
         let d = load_file(json, &RestoreOpts::load()).map_err(anyhow::Error::msg)?;
-        Ok(Board::new(d.elements, d.files, d.app_state, DEFAULT_HEIGHT))
+        Ok(BoardFile::new(d.elements, d.files, d.app_state))
     }
 
     pub fn file_json(&self) -> String { self.file_json_from(FILE_SOURCE) }
@@ -68,7 +66,7 @@ impl Board {
     /// What search sees: text elements' original text and frame names.
     pub fn plain_text(&self) -> String {
         let mut out: Vec<&str> = vec![];
-        for e in &self.elements {
+        for e in self.elements.iter().filter(|e| !e.is_deleted) {
             if let Some(t) = e.text() && !t.original_text.trim().is_empty() { out.push(&t.original_text); }
             if let Some(n) = e.frame_name().filter(|n| !n.trim().is_empty()) { out.push(n); }
         }
@@ -97,7 +95,7 @@ impl Board {
     /// host that keeps pictures as files, such as Obsidian's `.excalidraw.md`).
     /// `keep_path`: the path stays beside the data URL; otherwise it goes. A
     /// file that can't be read is left as it was.
-    pub fn with_inline_files(&self, read: &dyn Fn(&str) -> Option<Vec<u8>>, keep_path: bool) -> Board {
+    pub fn with_inline_files(&self, read: &dyn Fn(&str) -> Option<Vec<u8>>, keep_path: bool) -> BoardFile {
         use base64::Engine;
         let mut out = self.clone();
         for f in out.files.values_mut() {
@@ -113,7 +111,7 @@ impl Board {
     /// `excalidraw/clipboard`), or a whole `.excalidraw` file, pasted
     /// somewhere that takes a board: a board holding those elements (and the
     /// file's canvas). None for any other text, or JSON without elements.
-    pub fn from_clipboard(text: &str) -> Option<Board> {
+    pub fn from_clipboard(text: &str) -> Option<BoardFile> {
         use crate::consts::{EXPORT_DATA_TYPE_CLIPBOARD, EXPORT_DATA_TYPE_EXCALIDRAW};
         let t = text.trim();
         if !t.starts_with('{') { return None; }
@@ -127,7 +125,7 @@ impl Board {
             // (skeletons, `excalidraw-api/clipboard`, need a text measurer: only a board takes them)
             _ => return None,
         };
-        let b = Board::new(elements, crate::restore::restore_files(v.get("files")), app, DEFAULT_HEIGHT);
+        let b = BoardFile::new(elements, crate::restore::restore_files(v.get("files")), app);
         (!b.elements.is_empty()).then_some(b)
     }
 
@@ -184,15 +182,15 @@ mod tests {
 
     #[test]
     fn file_and_scene_forms_round_trip() {
-        let b = Board::from_file(FIXTURE).unwrap();
+        let b = BoardFile::from_file(FIXTURE).unwrap();
         assert!(!b.elements.is_empty());
-        assert_eq!(Board::from_file(&b.file_json()).unwrap(), b);
-        let s = Board::from_scene(&b.scene_json(), 300.).unwrap();
-        assert_eq!((&s.elements, &s.files, s.height), (&b.elements, &b.files, 300.));
+        assert_eq!(BoardFile::from_file(&b.file_json()).unwrap(), b);
+        let s = BoardFile::from_scene(&b.scene_json()).unwrap();
+        assert_eq!((&s.elements, &s.files), (&b.elements, &b.files));
         assert_eq!(s.scene_json(), b.scene_json());
         let text = b.plain_text();
         assert!(text.contains("Hello world") && text.contains("Group A"), "{text}");
-        assert!(Board::from_scene("[1]", 1.).is_none() && Board::from_scene("nope", 1.).is_none());
+        assert!(BoardFile::from_scene("[1]").is_none() && BoardFile::from_scene("nope").is_none());
         assert!(b.svg(&ApproxMeasure, &|f| f.data_url.clone()).starts_with("<svg"));
     }
 }

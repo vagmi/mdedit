@@ -1,0 +1,468 @@
+{
+ "source": "@excalidraw/excalidraw@0.18.0-0d9da45 reconcileElements",
+ "cases": [
+  {
+   "name": "remote newer wins",
+   "local": [
+    [
+     "a",
+     2,
+     10,
+     "a0"
+    ]
+   ],
+   "remote": [
+    [
+     "a",
+     3,
+     99,
+     "a0"
+    ]
+   ],
+   "editing": [],
+   "result": [
+    [
+     "a",
+     3,
+     99,
+     "a0"
+    ]
+   ]
+  },
+  {
+   "name": "local newer wins",
+   "local": [
+    [
+     "a",
+     4,
+     10,
+     "a0"
+    ]
+   ],
+   "remote": [
+    [
+     "a",
+     3,
+     1,
+     "a0"
+    ]
+   ],
+   "editing": [],
+   "result": [
+    [
+     "a",
+     4,
+     10,
+     "a0"
+    ]
+   ]
+  },
+  {
+   "name": "equal versions: lower nonce wins (remote)",
+   "local": [
+    [
+     "a",
+     3,
+     50,
+     "a0"
+    ]
+   ],
+   "remote": [
+    [
+     "a",
+     3,
+     20,
+     "a0"
+    ]
+   ],
+   "editing": [],
+   "result": [
+    [
+     "a",
+     3,
+     20,
+     "a0"
+    ]
+   ]
+  },
+  {
+   "name": "equal versions: lower nonce wins (local)",
+   "local": [
+    [
+     "a",
+     3,
+     20,
+     "a0"
+    ]
+   ],
+   "remote": [
+    [
+     "a",
+     3,
+     50,
+     "a0"
+    ]
+   ],
+   "editing": [],
+   "result": [
+    [
+     "a",
+     3,
+     20,
+     "a0"
+    ]
+   ]
+  },
+  {
+   "name": "equal versions and nonces: local",
+   "local": [
+    [
+     "a",
+     3,
+     20,
+     "a0"
+    ]
+   ],
+   "remote": [
+    [
+     "a",
+     3,
+     20,
+     "a0"
+    ]
+   ],
+   "editing": [],
+   "result": [
+    [
+     "a",
+     3,
+     20,
+     "a0"
+    ]
+   ]
+  },
+  {
+   "name": "only remote, only local",
+   "local": [
+    [
+     "l",
+     1,
+     1,
+     "a1"
+    ]
+   ],
+   "remote": [
+    [
+     "r",
+     1,
+     1,
+     "a0"
+    ]
+   ],
+   "editing": [],
+   "result": [
+    [
+     "r",
+     1,
+     1,
+     "a0"
+    ],
+    [
+     "l",
+     1,
+     1,
+     "a1"
+    ]
+   ]
+  },
+  {
+   "name": "ordered by index",
+   "local": [
+    [
+     "a",
+     1,
+     1,
+     "a2"
+    ],
+    [
+     "b",
+     1,
+     1,
+     "a0"
+    ]
+   ],
+   "remote": [
+    [
+     "c",
+     1,
+     1,
+     "a1"
+    ],
+    [
+     "d",
+     1,
+     1,
+     "a3"
+    ]
+   ],
+   "editing": [],
+   "result": [
+    [
+     "b",
+     1,
+     1,
+     "a0"
+    ],
+    [
+     "c",
+     1,
+     1,
+     "a1"
+    ],
+    [
+     "a",
+     1,
+     1,
+     "a2"
+    ],
+    [
+     "d",
+     1,
+     1,
+     "a3"
+    ]
+   ]
+  },
+  {
+   "name": "remote duplicates keep the first",
+   "local": [],
+   "remote": [
+    [
+     "a",
+     1,
+     1,
+     "a0"
+    ],
+    [
+     "a",
+     5,
+     1,
+     "a1"
+    ]
+   ],
+   "editing": [],
+   "result": [
+    [
+     "a",
+     1,
+     1,
+     "a0"
+    ]
+   ]
+  },
+  {
+   "name": "being edited keeps local",
+   "local": [
+    [
+     "a",
+     1,
+     10,
+     "a0"
+    ]
+   ],
+   "remote": [
+    [
+     "a",
+     9,
+     1,
+     "a0"
+    ]
+   ],
+   "editing": [
+    "a"
+   ],
+   "result": [
+    [
+     "a",
+     1,
+     10,
+     "a0"
+    ]
+   ]
+  },
+  {
+   "name": "duplicate indices repaired",
+   "local": [
+    [
+     "a",
+     1,
+     1,
+     "a0"
+    ],
+    [
+     "b",
+     1,
+     1,
+     "a1"
+    ]
+   ],
+   "remote": [
+    [
+     "c",
+     1,
+     1,
+     "a0"
+    ],
+    [
+     "d",
+     1,
+     1,
+     "a1"
+    ]
+   ],
+   "editing": [],
+   "result": [
+    [
+     "a",
+     1,
+     1,
+     "a0"
+    ],
+    [
+     "c",
+     2,
+     401146281,
+     "a0V"
+    ],
+    [
+     "b",
+     1,
+     1,
+     "a1"
+    ],
+    [
+     "d",
+     2,
+     2019559783,
+     "a2"
+    ]
+   ]
+  },
+  {
+   "name": "missing index repaired",
+   "local": [
+    [
+     "a",
+     1,
+     1,
+     "a0"
+    ],
+    [
+     "b",
+     1,
+     1,
+     null
+    ]
+   ],
+   "remote": [
+    [
+     "c",
+     1,
+     1,
+     "a5"
+    ]
+   ],
+   "editing": [],
+   "result": [
+    [
+     "a",
+     1,
+     1,
+     "a0"
+    ],
+    [
+     "c",
+     1,
+     1,
+     "a5"
+    ],
+    [
+     "b",
+     2,
+     453191,
+     "a6"
+    ]
+   ]
+  },
+  {
+   "name": "mixed",
+   "local": [
+    [
+     "a",
+     2,
+     1,
+     "a0"
+    ],
+    [
+     "b",
+     7,
+     3,
+     "a2"
+    ],
+    [
+     "e",
+     1,
+     1,
+     "a4"
+    ]
+   ],
+   "remote": [
+    [
+     "a",
+     3,
+     9,
+     "a0"
+    ],
+    [
+     "b",
+     7,
+     2,
+     "a1"
+    ],
+    [
+     "c",
+     1,
+     1,
+     "a3"
+    ]
+   ],
+   "editing": [],
+   "result": [
+    [
+     "a",
+     3,
+     9,
+     "a0"
+    ],
+    [
+     "b",
+     7,
+     2,
+     "a1"
+    ],
+    [
+     "c",
+     1,
+     1,
+     "a3"
+    ],
+    [
+     "e",
+     1,
+     1,
+     "a4"
+    ]
+   ]
+  }
+ ]
+}

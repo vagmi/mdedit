@@ -28,3 +28,5 @@ for (const name of fs.readdirSync(corpus).filter((f) => f.endsWith(".excalidraw"
   n++;
 }
 console.log(n, "files restored and written by upstream");
+// (upstream leaves timers running, such as reconcile's throttled validation)
+process.exit(0);

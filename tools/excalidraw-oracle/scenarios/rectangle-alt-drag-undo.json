@@ -1,0 +1,10 @@
+{
+  "name": "draw a rectangle, alt-drag a duplicate, undo",
+  "steps": [
+    {"key": "r"},
+    {"down": [100, 100]}, {"move": [260, 200]}, {"up": [260, 200], "snap": true},
+    {"key": "v"},
+    {"down": [180, 150], "mods": ["alt"]}, {"move": [380, 150], "mods": ["alt"]}, {"up": [380, 150], "mods": ["alt"], "snap": true},
+    {"undo": true}
+  ]
+}

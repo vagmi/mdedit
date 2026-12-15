@@ -12,6 +12,8 @@ categories = ["graphics", "parser-implementations"]
 anyhow.workspace = true
 base64 = "0.22"
 html5ever = "0.27"
+# lz-string, which Obsidian drawings are compressed with.
+lz-str = "0.2"
 markup5ever_rcdom = "0.3"
 miniz_oxide = "0.9"
 regex = "1"
