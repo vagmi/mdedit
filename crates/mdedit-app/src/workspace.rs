@@ -1,7 +1,8 @@
 //! An open vault: file tree on the left, tabs of open notes on the right.
 //! Keeps both in step with the disk through the vault watcher.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::list::ListItem;
@@ -16,12 +17,14 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use mdedit_core::{
-    Node, Vault, VaultEvent, VaultWatcher, WorkspaceState, paths, tree as vault_tree, watcher,
+    NameIndex, Node, Vault, VaultEvent, VaultWatcher, WorkspaceState, paths, tree as vault_tree,
+    watcher,
 };
+use mdedit_markdown::LinkTarget;
 
 use crate::dialogs;
-use crate::doc::Doc;
-use crate::{CloseTab, NewFolder, NewNote, Save};
+use crate::doc::{Doc, DocEvent, ViewMode};
+use crate::{CloseTab, CycleView, NewFolder, NewNote, Save, ShowEditor, ShowPreview, ShowSplit};
 
 pub struct Workspace {
     vault: Vault,
@@ -30,7 +33,11 @@ pub struct Workspace {
     /// Paths of folders in the last scan.
     folders: HashSet<String>,
     docs: Vec<Entity<Doc>>,
+    doc_subscriptions: HashMap<EntityId, Subscription>,
     active: Option<usize>,
+    names: Arc<NameIndex>,
+    /// Focused when no note is, so window actions (⌘N, ⌘S…) still reach us.
+    focus_handle: FocusHandle,
     _watcher: Option<VaultWatcher>,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -87,7 +94,10 @@ impl Workspace {
             expanded: state.expanded.into_iter().collect(),
             folders: HashSet::new(),
             docs: Vec::new(),
+            doc_subscriptions: HashMap::new(),
             active: None,
+            names: Arc::new(NameIndex::default()),
+            focus_handle: cx.focus_handle(),
             _watcher: watcher,
             _tasks: vec![events_task],
             _subscriptions: subscriptions,
@@ -102,8 +112,9 @@ impl Workspace {
             .active
             .and_then(|p| this.position_of(&p, cx))
             .or(if this.docs.is_empty() { None } else { Some(0) });
-        if let Some(ix) = active {
-            this.activate(ix, window, cx);
+        match active {
+            Some(ix) => this.activate(ix, window, cx),
+            None => this.focus_handle.focus(window, cx),
         }
         this
     }
@@ -159,6 +170,11 @@ impl Workspace {
         let nodes = vault_tree::scan(self.vault.root());
         self.folders.clear();
         let items = self.tree_items(&nodes);
+        self.names = Arc::new(NameIndex::from_nodes(&nodes));
+        for doc in &self.docs {
+            let names = self.names.clone();
+            doc.update(cx, |doc, cx| doc.set_names(names, cx));
+        }
         let active = self.active_path(cx);
         self.tree.update(cx, |tree, cx| {
             tree.set_items(items, cx);
@@ -276,7 +292,20 @@ impl Workspace {
     ) -> anyhow::Result<Entity<Doc>> {
         let (text, hash) = self.vault.read_note(&path)?;
         let vault = self.vault.clone();
-        Ok(cx.new(|cx| Doc::new(vault, path, text, hash, window, cx)))
+        let names = self.names.clone();
+        let doc = cx.new(|cx| Doc::new(vault, path, text, hash, names, window, cx));
+        let subscription = cx.subscribe_in(
+            &doc,
+            window,
+            |this, doc, event: &DocEvent, window, cx| match event {
+                DocEvent::OpenLink(target) => {
+                    let from = doc.read(cx).path().to_string();
+                    this.open_link(target.clone(), &from, window, cx);
+                }
+            },
+        );
+        self.doc_subscriptions.insert(doc.entity_id(), subscription);
+        Ok(doc)
     }
 
     pub fn open_path(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -319,6 +348,7 @@ impl Workspace {
             return;
         }
         self.docs.remove(ix);
+        self.doc_subscriptions.remove(&doc.entity_id());
         self.active = match self.active {
             _ if self.docs.is_empty() => None,
             Some(a) if a > ix => Some(a - 1),
@@ -328,6 +358,7 @@ impl Workspace {
         if let Some(a) = self.active {
             self.activate(a, window, cx);
         } else {
+            self.focus_handle.focus(window, cx);
             self.persist(cx);
         }
         cx.notify();
@@ -342,6 +373,47 @@ impl Workspace {
             .and_then(|p| self.position_of(&p, cx))
             .or(if self.docs.is_empty() { None } else { Some(0) });
         self.persist(cx);
+    }
+
+    // ---- links --------------------------------------------------------------
+
+    fn open_link(
+        &mut self,
+        target: LinkTarget,
+        from: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let notify_error = |window: &mut Window, cx: &mut Context<Self>, msg: String| {
+            window.push_notification(Notification::error(msg), cx);
+        };
+        match target {
+            LinkTarget::Note { path, heading: _ } => {
+                // Headings: scrolling to them comes with scroll sync.
+                if self.names.contains(&path) {
+                    self.reveal(&path, cx);
+                    self.open_path(&path, window, cx);
+                } else {
+                    notify_error(window, cx, format!("No note at {path}"));
+                }
+            }
+            LinkTarget::NewNote { name } => {
+                let folder = paths::parent(from).to_string();
+                match self.vault.create_note(&folder, Some(&name)) {
+                    Ok(path) => {
+                        self.refresh_tree(cx);
+                        self.reveal(&path, cx);
+                        self.open_path(&path, window, cx);
+                    }
+                    Err(err) => notify_error(window, cx, format!("{err:#}")),
+                }
+            }
+            LinkTarget::File { path } => match paths::to_abs(self.vault.root(), &path) {
+                Ok(abs) if abs.exists() => cx.open_with_system(&abs),
+                _ => notify_error(window, cx, format!("No file at {path}")),
+            },
+            LinkTarget::External(url) => cx.open_url(&url),
+        }
     }
 
     // ---- file operations ----------------------------------------------------
@@ -443,8 +515,9 @@ impl Workspace {
                     Ok(()) => {
                         this.discard_docs_within(&path, cx);
                         this.refresh_tree(cx);
-                        if let Some(ix) = this.active {
-                            this.activate(ix, window, cx);
+                        match this.active {
+                            Some(ix) => this.activate(ix, window, cx),
+                            None => this.focus_handle.focus(window, cx),
                         }
                     }
                     Err(err) => {
@@ -474,6 +547,31 @@ impl Workspace {
     fn on_new_folder(&mut self, _: &NewFolder, window: &mut Window, cx: &mut Context<Self>) {
         let folder = self.target_folder(cx);
         self.new_folder_in(folder, window, cx);
+    }
+
+    fn set_view(&mut self, mode: Option<ViewMode>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(doc) = self.active.and_then(|ix| self.docs.get(ix)).cloned() {
+            doc.update(cx, |doc, cx| {
+                let mode = mode.unwrap_or_else(|| doc.mode().next());
+                doc.set_mode(mode, window, cx);
+            });
+        }
+    }
+
+    fn on_show_editor(&mut self, _: &ShowEditor, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_view(Some(ViewMode::Editor), window, cx);
+    }
+
+    fn on_show_split(&mut self, _: &ShowSplit, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_view(Some(ViewMode::Split), window, cx);
+    }
+
+    fn on_show_preview(&mut self, _: &ShowPreview, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_view(Some(ViewMode::Preview), window, cx);
+    }
+
+    fn on_cycle_view(&mut self, _: &CycleView, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_view(None, window, cx);
     }
 
     fn on_close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -636,7 +734,52 @@ impl Workspace {
         TabBar::new("tabs")
             .when_some(self.active, |bar, ix| bar.selected_index(ix))
             .children(tabs)
+            .suffix(self.render_view_switch(cx))
             .on_click(cx.listener(|this, ix: &usize, window, cx| this.activate(*ix, window, cx)))
+    }
+
+    /// Editor / split / preview toggles for the active tab.
+    fn render_view_switch(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::assets::IconName as Lucide;
+        use gpui_kit::component::Selectable as _;
+        let current = self
+            .active
+            .and_then(|ix| self.docs.get(ix))
+            .map(|doc| doc.read(cx).mode());
+        let button = |id: &'static str, icon: Lucide, tip: &'static str, mode: ViewMode| {
+            Button::new(id)
+                .ghost()
+                .small()
+                .icon(icon)
+                .tooltip(tip)
+                .selected(current == Some(mode))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.set_view(Some(mode), window, cx)),
+                )
+        };
+        h_flex()
+            .h_full()
+            .px_2()
+            .gap_0p5()
+            .items_center()
+            .child(button(
+                "view-editor",
+                Lucide::Code,
+                "Editor only (⌘1)",
+                ViewMode::Editor,
+            ))
+            .child(button(
+                "view-split",
+                Lucide::Columns2,
+                "Editor and preview (⌘2)",
+                ViewMode::Split,
+            ))
+            .child(button(
+                "view-preview",
+                Lucide::Eye,
+                "Preview only (⌘3)",
+                ViewMode::Preview,
+            ))
     }
 
     fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -675,11 +818,16 @@ impl Render for Workspace {
 
         div()
             .id("workspace")
+            .track_focus(&self.focus_handle)
             .size_full()
             .on_action(cx.listener(Self::on_save))
             .on_action(cx.listener(Self::on_new_note))
             .on_action(cx.listener(Self::on_new_folder))
             .on_action(cx.listener(Self::on_close_tab))
+            .on_action(cx.listener(Self::on_show_editor))
+            .on_action(cx.listener(Self::on_show_split))
+            .on_action(cx.listener(Self::on_show_preview))
+            .on_action(cx.listener(Self::on_cycle_view))
             .child(
                 h_resizable("workspace-split")
                     .child(

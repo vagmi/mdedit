@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 mdedit-core.workspace = true
+mdedit-markdown.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true
 gpui-kit = { version = "1.0.0", features = ["syntect"] }

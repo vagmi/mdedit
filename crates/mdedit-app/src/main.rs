@@ -1,4 +1,5 @@
 mod app;
+mod assets;
 mod dialogs;
 mod doc;
 mod welcome;
@@ -10,7 +11,17 @@ use gpui_kit::*;
 actions!(
     mdedit,
     [
-        Quit, OpenFolder, CloseVault, Save, NewNote, NewFolder, CloseTab
+        Quit,
+        OpenFolder,
+        CloseVault,
+        Save,
+        NewNote,
+        NewFolder,
+        CloseTab,
+        ShowEditor,
+        ShowSplit,
+        ShowPreview,
+        CycleView
     ]
 );
 
@@ -19,7 +30,7 @@ fn main() {
     let initial_vault = std::env::args_os().nth(1).map(std::path::PathBuf::from);
 
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
 
@@ -31,6 +42,10 @@ fn main() {
                 KeyBinding::new("cmd-n", NewNote, None),
                 KeyBinding::new("cmd-shift-n", NewFolder, None),
                 KeyBinding::new("cmd-w", CloseTab, None),
+                KeyBinding::new("cmd-e", CycleView, None),
+                KeyBinding::new("cmd-1", ShowEditor, None),
+                KeyBinding::new("cmd-2", ShowSplit, None),
+                KeyBinding::new("cmd-3", ShowPreview, None),
             ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.set_menus(vec![
@@ -43,6 +58,13 @@ fn main() {
                     MenuItem::action("Open Folder…", OpenFolder),
                     MenuItem::action("Close Tab", CloseTab),
                     MenuItem::action("Close Vault", CloseVault),
+                ]),
+                Menu::new("View").items([
+                    MenuItem::action("Editor Only", ShowEditor),
+                    MenuItem::action("Editor and Preview", ShowSplit),
+                    MenuItem::action("Preview Only", ShowPreview),
+                    MenuItem::separator(),
+                    MenuItem::action("Cycle Layout", CycleView),
                 ]),
             ]);
             cx.on_window_closed(|cx, _| {

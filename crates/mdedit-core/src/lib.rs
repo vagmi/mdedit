@@ -2,6 +2,7 @@
 //! tree, file operations, the watcher and per-vault workspace state.
 
 pub mod fs_ops;
+pub mod names;
 pub mod paths;
 pub mod recent;
 pub mod tree;
@@ -10,6 +11,7 @@ pub mod watcher;
 pub mod workspace_state;
 
 pub use fs_ops::{DiskCheck, content_hash};
+pub use names::NameIndex;
 pub use recent::RecentVaults;
 pub use tree::Node;
 pub use vault::{Vault, VaultConfig, VaultError};

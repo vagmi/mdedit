@@ -1,15 +1,45 @@
 //! One open note: its editor, save state and reaction to changes on disk.
 
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::text::TextView;
+use gpui_kit::component::{
+    ActiveTheme as _, Sizable as _, h_flex, h_resizable, resizable_panel, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use mdedit_core::{DiskCheck, Vault, paths};
+use mdedit_core::{DiskCheck, NameIndex, Vault, paths};
+use mdedit_markdown::{ImageRef, LinkTarget, classify_image, classify_link, rewrite_wikilinks};
 
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(1000);
+const PREVIEW_DELAY: Duration = Duration::from_millis(120);
+
+/// What a tab shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewMode {
+    Editor,
+    Split,
+    Preview,
+}
+
+impl ViewMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Split => Self::Editor,
+            Self::Editor => Self::Preview,
+            Self::Preview => Self::Split,
+        }
+    }
+}
+
+pub enum DocEvent {
+    /// A link in the preview was clicked.
+    OpenLink(LinkTarget),
+}
 
 /// A change on disk that conflicts with unsaved edits.
 enum External {
@@ -27,8 +57,18 @@ pub struct Doc {
     external: Option<External>,
     save_error: Option<String>,
     autosave: Option<Task<()>>,
+    /// Note names for resolving wikilinks; replaced when the vault changes.
+    names: Arc<NameIndex>,
+    /// The note's text with wikilinks rewritten, as last rendered.
+    preview: SharedString,
+    preview_update: Option<Task<()>>,
+    mode: ViewMode,
+    /// Focus target in preview-only mode, so window actions keep working.
+    preview_focus: FocusHandle,
     _subscription: Subscription,
 }
+
+impl EventEmitter<DocEvent> for Doc {}
 
 impl Doc {
     /// `text` and `hash` come from [`Vault::read_note`].
@@ -37,9 +77,11 @@ impl Doc {
         path: String,
         text: String,
         hash: String,
+        names: Arc<NameIndex>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let preview = render_source(&text, &names, &path);
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language("markdown")
@@ -52,6 +94,7 @@ impl Doc {
                 if matches!(event, InputEvent::Change) {
                     this.dirty = true;
                     this.schedule_autosave(cx);
+                    this.schedule_preview(cx);
                     cx.notify();
                 }
             });
@@ -64,6 +107,11 @@ impl Doc {
             external: None,
             save_error: None,
             autosave: None,
+            names,
+            preview,
+            preview_update: None,
+            mode: ViewMode::Split,
+            preview_focus: cx.focus_handle(),
             _subscription: subscription,
         }
     }
@@ -81,9 +129,14 @@ impl Doc {
         self.dirty
     }
 
+    /// Focuses the editor, or the preview when the editor is hidden.
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.editor
-            .update(cx, |editor, cx| editor.focus(window, cx));
+        if self.mode == ViewMode::Preview {
+            self.preview_focus.focus(window, cx);
+        } else {
+            self.editor
+                .update(cx, |editor, cx| editor.focus(window, cx));
+        }
     }
 
     /// The note was renamed or moved (by us or externally).
@@ -92,6 +145,36 @@ impl Doc {
         if matches!(self.external, Some(External::Deleted)) {
             self.external = None;
         }
+        self.refresh_preview(cx);
+    }
+
+    pub fn mode(&self) -> ViewMode {
+        self.mode
+    }
+
+    pub fn set_mode(&mut self, mode: ViewMode, window: &mut Window, cx: &mut Context<Self>) {
+        self.mode = mode;
+        self.focus(window, cx);
+        cx.notify();
+    }
+
+    /// New note names after files were added, removed or renamed.
+    pub fn set_names(&mut self, names: Arc<NameIndex>, cx: &mut Context<Self>) {
+        self.names = names;
+        self.refresh_preview(cx);
+    }
+
+    fn schedule_preview(&mut self, cx: &mut Context<Self>) {
+        self.preview_update = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PREVIEW_DELAY).await;
+            this.update(cx, |this, cx| this.refresh_preview(cx)).ok();
+        }));
+    }
+
+    fn refresh_preview(&mut self, cx: &mut Context<Self>) {
+        self.preview_update = None;
+        let text = self.editor.read(cx).value();
+        self.preview = render_source(&text, &self.names, &self.path);
         cx.notify();
     }
 
@@ -221,15 +304,79 @@ impl Doc {
     }
 }
 
+impl Doc {
+    fn render_editor(&self) -> impl IntoElement {
+        div()
+            .size_full()
+            .px_4()
+            .py_2()
+            .child(Editor::new(&self.editor).bordered(false).h_full())
+    }
+
+    fn render_preview(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let root: PathBuf = self.vault.root().to_path_buf();
+        let remote_images = self.vault.config().preview.remote_images;
+        let image_note = self.path.clone();
+        let link_note = self.path.clone();
+        let this = cx.entity().downgrade();
+
+        let view = TextView::markdown(("preview", cx.entity_id()), self.preview.clone())
+            .selectable(true)
+            .scrollable(true)
+            .image_source(move |uri| {
+                let blocked = || ImageSource::from(PathBuf::new());
+                match classify_image(uri.as_ref(), &image_note) {
+                    ImageRef::Vault(rel) => paths::to_abs(&root, &rel)
+                        .map(ImageSource::from)
+                        .unwrap_or_else(|_| blocked()),
+                    ImageRef::Remote(_) if remote_images => ImageSource::from(uri.clone()),
+                    ImageRef::Remote(_) | ImageRef::Data | ImageRef::Invalid => blocked(),
+                }
+            })
+            .on_link_click(move |url, _, _, cx| {
+                if let Some(target) = classify_link(url, &link_note) {
+                    this.update(cx, |_, cx| cx.emit(DocEvent::OpenLink(target)))
+                        .ok();
+                }
+            });
+
+        div()
+            .id(("preview-pane", cx.entity_id()))
+            .track_focus(&self.preview_focus)
+            .size_full()
+            .px_6()
+            .py_4()
+            .bg(cx.theme().background)
+            .child(view)
+    }
+}
+
 impl Render for Doc {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex().size_full().children(self.render_banner(cx)).child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .px_4()
-                .py_2()
-                .child(Editor::new(&self.editor).bordered(false).h_full()),
-        )
+        let body = match self.mode {
+            ViewMode::Editor => self.render_editor().into_any_element(),
+            ViewMode::Preview => self.render_preview(cx).into_any_element(),
+            ViewMode::Split => h_resizable(("doc-split", cx.entity_id()))
+                .child(resizable_panel().child(self.render_editor()))
+                .child(
+                    resizable_panel().child(
+                        div()
+                            .size_full()
+                            .border_l_1()
+                            .border_color(cx.theme().border)
+                            .child(self.render_preview(cx)),
+                    ),
+                )
+                .into_any_element(),
+        };
+        v_flex()
+            .size_full()
+            .children(self.render_banner(cx))
+            .child(div().flex_1().min_h_0().child(body))
     }
+}
+
+/// The note's source as the preview renders it.
+fn render_source(text: &str, names: &NameIndex, path: &str) -> SharedString {
+    rewrite_wikilinks(text, |target| names.resolve(target, path)).into()
 }

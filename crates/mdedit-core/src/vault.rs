@@ -34,11 +34,25 @@ pub enum VaultError {
 pub struct VaultConfig {
     /// Stable identifier, used by sync to name the vault on the server.
     pub id: Uuid,
+    #[serde(default)]
+    pub preview: PreviewConfig,
+}
+
+/// `[preview]` in `config.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviewConfig {
+    /// Load `http(s)` images in the preview. Off by default: loading them
+    /// tells the image's server that the note was opened.
+    #[serde(default)]
+    pub remote_images: bool,
 }
 
 impl VaultConfig {
     fn new() -> Self {
-        Self { id: Uuid::new_v4() }
+        Self {
+            id: Uuid::new_v4(),
+            preview: PreviewConfig::default(),
+        }
     }
 }
 
