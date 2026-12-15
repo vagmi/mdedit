@@ -2,9 +2,11 @@
 //! tree, file operations, the watcher and per-vault workspace state.
 
 pub mod fs_ops;
+pub mod fuzzy;
 pub mod names;
 pub mod paths;
 pub mod recent;
+pub mod search;
 pub mod tree;
 pub mod vault;
 pub mod watcher;

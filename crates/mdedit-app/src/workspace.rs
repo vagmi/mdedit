@@ -20,11 +20,26 @@ use mdedit_core::{
     NameIndex, Node, Vault, VaultEvent, VaultWatcher, WorkspaceState, paths, tree as vault_tree,
     watcher,
 };
-use mdedit_markdown::LinkTarget;
+use mdedit_markdown::{LinkTarget, VaultIndex};
 
 use crate::dialogs;
 use crate::doc::{Doc, DocEvent, ViewMode};
-use crate::{CloseTab, CycleView, NewFolder, NewNote, Save, ShowEditor, ShowPreview, ShowSplit};
+use crate::palette::Palette;
+use crate::quick_open::{Choice, QuickOpen};
+use crate::search_panel::{SearchEvent, SearchPanel};
+use crate::{
+    CloseTab, CloseVault, CommandPalette, CycleView, NewFolder, NewNote, OpenFolder, QuickOpenFile,
+    Quit, Save, SearchVault, ShowEditor, ShowFiles, ShowLinks, ShowPreview, ShowSplit, ShowTags,
+};
+
+/// What the sidebar shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SidebarView {
+    Files,
+    Search,
+    Links,
+    Tags,
+}
 
 pub struct Workspace {
     vault: Vault,
@@ -36,6 +51,15 @@ pub struct Workspace {
     doc_subscriptions: HashMap<EntityId, Subscription>,
     active: Option<usize>,
     names: Arc<NameIndex>,
+    /// Every file in the vault, for the quick switcher.
+    files: Arc<Vec<String>>,
+    /// Links, tags and headings of every note; built in the background.
+    index: VaultIndex,
+    index_ready: bool,
+    sidebar: SidebarView,
+    search: Entity<SearchPanel>,
+    /// Tag expanded in the Tags panel.
+    open_tag: Option<String>,
     /// Focused when no note is, so window actions (⌘N, ⌘S…) still reach us.
     focus_handle: FocusHandle,
     _watcher: Option<VaultWatcher>,
@@ -88,6 +112,15 @@ impl Workspace {
             }
         });
 
+        let search = cx.new(|cx| SearchPanel::new(vault.root().to_path_buf(), window, cx));
+        subscriptions.push(cx.subscribe_in(
+            &search,
+            window,
+            |this, _, event: &SearchEvent, window, cx| match event {
+                SearchEvent::Open { path, line } => this.open_at(path, Some(*line), window, cx),
+            },
+        ));
+
         let mut this = Self {
             vault,
             tree,
@@ -97,12 +130,19 @@ impl Workspace {
             doc_subscriptions: HashMap::new(),
             active: None,
             names: Arc::new(NameIndex::default()),
+            files: Arc::new(Vec::new()),
+            index: VaultIndex::default(),
+            index_ready: false,
+            sidebar: SidebarView::Files,
+            search,
+            open_tag: None,
             focus_handle: cx.focus_handle(),
             _watcher: watcher,
             _tasks: vec![events_task],
             _subscriptions: subscriptions,
         };
         this.refresh_tree(cx);
+        this.rebuild_index(cx);
         for path in &state.open {
             if let Ok(doc) = this.load_doc(path.clone(), window, cx) {
                 this.docs.push(doc);
@@ -170,6 +210,9 @@ impl Workspace {
         let nodes = vault_tree::scan(self.vault.root());
         self.folders.clear();
         let items = self.tree_items(&nodes);
+        let mut files = Vec::new();
+        collect_files(&nodes, &mut files);
+        self.files = Arc::new(files);
         self.names = Arc::new(NameIndex::from_nodes(&nodes));
         for doc in &self.docs {
             let names = self.names.clone();
@@ -203,6 +246,51 @@ impl Workspace {
                 }
             })
             .collect()
+    }
+
+    // ---- index --------------------------------------------------------------
+
+    /// Re-reads every note on a background thread.
+    fn rebuild_index(&mut self, cx: &mut Context<Self>) {
+        let vault = self.vault.clone();
+        let files = self.files.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let index = cx
+                .background_spawn(async move { VaultIndex::build(&vault, files.iter().cloned()) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.index = index;
+                this.index_ready = true;
+                cx.notify();
+            })
+            .ok();
+        });
+        self._tasks.push(task);
+    }
+
+    /// Brings the index up to date with changes on disk.
+    fn update_index(&mut self, events: &[VaultEvent], cx: &mut Context<Self>) {
+        let reindex = |this: &mut Self, path: &str| match this.vault.read_note(path) {
+            Ok((text, _)) => this.index.update(path, &text),
+            Err(_) => this.index.remove(path),
+        };
+        for event in events {
+            match event {
+                VaultEvent::Rescan => return self.rebuild_index(cx),
+                // A folder appeared (e.g. moved in): its notes need reading.
+                VaultEvent::Created(p) if self.folders.contains(p) => {
+                    return self.rebuild_index(cx);
+                }
+                VaultEvent::Created(p) | VaultEvent::Modified(p) => reindex(self, p),
+                VaultEvent::Removed(p) => self.index.remove(p),
+                VaultEvent::Renamed { from, to } => {
+                    self.index.rename(from, to);
+                    if !self.folders.contains(to) {
+                        reindex(self, to);
+                    }
+                }
+            }
+        }
     }
 
     /// Reveals `path` in the tree, expanding its parent folders.
@@ -264,6 +352,8 @@ impl Workspace {
         if structural {
             self.refresh_tree(cx);
         }
+        self.update_index(&events, cx);
+        self.search.update(cx, |search, cx| search.refresh(cx));
         cx.notify();
     }
 
@@ -306,6 +396,30 @@ impl Workspace {
         );
         self.doc_subscriptions.insert(doc.entity_id(), subscription);
         Ok(doc)
+    }
+
+    /// Opens `path` (a note in a tab, other files with the system) and, for
+    /// notes, puts the cursor on 0-based `line`.
+    fn open_at(
+        &mut self,
+        path: &str,
+        line: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !path.to_lowercase().ends_with(".md") {
+            if let Ok(abs) = paths::to_abs(self.vault.root(), path) {
+                cx.open_with_system(&abs);
+            }
+            return;
+        }
+        self.open_path(path, window, cx);
+        if let Some(line) = line
+            && let Some(doc) = self.active.and_then(|ix| self.docs.get(ix)).cloned()
+            && doc.read(cx).path() == path
+        {
+            doc.update(cx, |doc, cx| doc.go_to_line(line, window, cx));
+        }
     }
 
     pub fn open_path(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -388,11 +502,11 @@ impl Workspace {
             window.push_notification(Notification::error(msg), cx);
         };
         match target {
-            LinkTarget::Note { path, heading: _ } => {
-                // Headings: scrolling to them comes with scroll sync.
+            LinkTarget::Note { path, heading } => {
                 if self.names.contains(&path) {
+                    let line = heading.and_then(|h| self.index.note(&path)?.heading_line(&h));
                     self.reveal(&path, cx);
-                    self.open_path(&path, window, cx);
+                    self.open_at(&path, line, window, cx);
                 } else {
                     notify_error(window, cx, format!("No note at {path}"));
                 }
@@ -574,6 +688,111 @@ impl Workspace {
         self.set_view(None, window, cx);
     }
 
+    fn on_quick_open(&mut self, _: &QuickOpenFile, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        let mut recent: Vec<String> = Vec::new();
+        for path in self
+            .active_path(cx)
+            .into_iter()
+            .chain(self.docs.iter().map(|d| d.read(cx).path().to_string()))
+        {
+            if !recent.contains(&path) {
+                recent.push(path);
+            }
+        }
+        QuickOpen::open(
+            self.files.clone(),
+            recent,
+            window,
+            cx,
+            move |choice, window, cx| {
+                this.update(cx, |this, cx| match choice {
+                    Choice::Open(path) => {
+                        this.reveal(&path, cx);
+                        this.open_at(&path, None, window, cx);
+                    }
+                    Choice::Create(name) => {
+                        let folder = this.target_folder(cx);
+                        this.open_link(
+                            LinkTarget::NewNote { name },
+                            &paths::join(&folder, "x"),
+                            window,
+                            cx,
+                        );
+                    }
+                })
+                .ok();
+            },
+        );
+    }
+
+    fn on_command_palette(
+        &mut self,
+        _: &CommandPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let commands: Vec<(SharedString, Box<dyn Action>)> = vec![
+            ("Open file…".into(), Box::new(QuickOpenFile)),
+            ("Search in vault".into(), Box::new(SearchVault)),
+            ("New note".into(), Box::new(NewNote)),
+            ("New folder".into(), Box::new(NewFolder)),
+            ("Save".into(), Box::new(Save)),
+            ("Close tab".into(), Box::new(CloseTab)),
+            ("Layout: editor only".into(), Box::new(ShowEditor)),
+            ("Layout: editor and preview".into(), Box::new(ShowSplit)),
+            ("Layout: preview only".into(), Box::new(ShowPreview)),
+            ("Layout: cycle".into(), Box::new(CycleView)),
+            ("Sidebar: files".into(), Box::new(ShowFiles)),
+            ("Sidebar: links and backlinks".into(), Box::new(ShowLinks)),
+            ("Sidebar: tags".into(), Box::new(ShowTags)),
+            ("Open another vault…".into(), Box::new(OpenFolder)),
+            ("Close vault".into(), Box::new(CloseVault)),
+            ("Quit mdedit".into(), Box::new(Quit)),
+        ];
+        let this = cx.entity().downgrade();
+        Palette::open(commands, window, cx, move |action, window, cx| {
+            // Dispatch from inside the workspace so its handlers (and the
+            // app's, above it) receive the action.
+            this.update(cx, |this, cx| this.focus_current(window, cx))
+                .ok();
+            window.dispatch_action(action, cx);
+        });
+    }
+
+    /// Focuses the active note, or the workspace itself.
+    fn focus_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.active.and_then(|ix| self.docs.get(ix)).cloned() {
+            Some(doc) => doc.update(cx, |doc, cx| doc.focus(window, cx)),
+            None => self.focus_handle.focus(window, cx),
+        }
+    }
+
+    fn show_sidebar(&mut self, view: SidebarView, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar = view;
+        if view == SidebarView::Search {
+            self.search
+                .update(cx, |search, cx| search.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    fn on_search_vault(&mut self, _: &SearchVault, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_sidebar(SidebarView::Search, window, cx);
+    }
+
+    fn on_show_files(&mut self, _: &ShowFiles, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_sidebar(SidebarView::Files, window, cx);
+    }
+
+    fn on_show_links(&mut self, _: &ShowLinks, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_sidebar(SidebarView::Links, window, cx);
+    }
+
+    fn on_show_tags(&mut self, _: &ShowTags, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_sidebar(SidebarView::Tags, window, cx);
+    }
+
     fn on_close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(ix) = self.active {
             self.close_tab_at(ix, window, cx);
@@ -708,7 +927,235 @@ impl Workspace {
                             })),
                     ),
             )
-            .child(div().flex_1().min_h_0().py_1().child(tree))
+            .child(self.render_sidebar_switch(cx))
+            .child(div().flex_1().min_h_0().map(|this| match self.sidebar {
+                SidebarView::Files => this.py_1().child(tree).into_any_element(),
+                SidebarView::Search => this.child(self.search.clone()).into_any_element(),
+                SidebarView::Links => this.child(self.render_links(cx)).into_any_element(),
+                SidebarView::Tags => this.child(self.render_tags(cx)).into_any_element(),
+            }))
+    }
+
+    fn render_sidebar_switch(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::assets::IconName as Lucide;
+        use gpui_kit::component::Selectable as _;
+        let current = self.sidebar;
+        let button = |id: &'static str, icon: Lucide, tip: &'static str, view: SidebarView| {
+            Button::new(id)
+                .ghost()
+                .small()
+                .icon(icon)
+                .tooltip(tip)
+                .selected(current == view)
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.show_sidebar(view, window, cx)),
+                )
+        };
+        h_flex()
+            .px_2()
+            .py_1()
+            .gap_0p5()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(button(
+                "side-files",
+                Lucide::Folder,
+                "Files",
+                SidebarView::Files,
+            ))
+            .child(button(
+                "side-search",
+                Lucide::Search,
+                "Search (⌘⇧F)",
+                SidebarView::Search,
+            ))
+            .child(button(
+                "side-links",
+                Lucide::Link,
+                "Links and backlinks",
+                SidebarView::Links,
+            ))
+            .child(button("side-tags", Lucide::Hash, "Tags", SidebarView::Tags))
+    }
+
+    /// A clickable row naming a note, used by the Links and Tags panels.
+    fn note_row(
+        &self,
+        id: impl Into<ElementId>,
+        path: String,
+        missing: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let name = paths::file_name(&path).trim_end_matches(".md").to_string();
+        let folder = paths::parent(&path).to_string();
+        h_flex()
+            .id(id.into())
+            .px_3()
+            .py_0p5()
+            .gap_1p5()
+            .text_sm()
+            .cursor_pointer()
+            .hover(|s| s.bg(theme.accent))
+            .child(div().text_color(theme.muted_foreground).child(if missing {
+                IconName::Plus
+            } else {
+                IconName::FileText
+            }))
+            .child(
+                div()
+                    .truncate()
+                    .when(missing, |d| d.italic().text_color(theme.muted_foreground))
+                    .child(name),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(folder),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if missing {
+                    let from = this.active_path(cx).unwrap_or_default();
+                    this.open_link(
+                        LinkTarget::NewNote { name: path.clone() },
+                        &from,
+                        window,
+                        cx,
+                    );
+                } else {
+                    this.reveal(&path, cx);
+                    this.open_at(&path, None, window, cx);
+                }
+            }))
+            .into_any_element()
+    }
+
+    fn section_title(&self, title: String, cx: &App) -> AnyElement {
+        div()
+            .px_3()
+            .pt_3()
+            .pb_1()
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(cx.theme().muted_foreground)
+            .child(title)
+            .into_any_element()
+    }
+
+    fn hint(&self, text: &'static str, cx: &App) -> AnyElement {
+        div()
+            .px_3()
+            .py_1()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(text)
+            .into_any_element()
+    }
+
+    fn render_links(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut rows = Vec::new();
+        match self.active_path(cx) {
+            None => rows.push(self.hint("Open a note to see its links.", cx)),
+            Some(_) if !self.index_ready => rows.push(self.hint("Indexing…", cx)),
+            Some(path) => {
+                let backlinks = self.index.backlinks(&path, &self.names);
+                let (outgoing, unresolved) = self.index.outgoing(&path, &self.names);
+                rows.push(self.section_title(format!("BACKLINKS ({})", backlinks.len()), cx));
+                if backlinks.is_empty() {
+                    rows.push(self.hint("No notes link here.", cx));
+                }
+                for (i, b) in backlinks.into_iter().enumerate() {
+                    rows.push(self.note_row(("backlink", i), b.from, false, cx));
+                }
+                rows.push(self.section_title(format!("OUTGOING ({})", outgoing.len()), cx));
+                if outgoing.is_empty() {
+                    rows.push(self.hint("This note links nowhere.", cx));
+                }
+                for (i, target) in outgoing.into_iter().enumerate() {
+                    rows.push(self.note_row(("outgoing", i), target, false, cx));
+                }
+                if !unresolved.is_empty() {
+                    rows.push(
+                        self.section_title(format!("NOT CREATED YET ({})", unresolved.len()), cx),
+                    );
+                    for (i, name) in unresolved.into_iter().enumerate() {
+                        rows.push(self.note_row(("unresolved", i), name, true, cx));
+                    }
+                }
+            }
+        }
+        v_flex()
+            .id("links-panel")
+            .size_full()
+            .overflow_y_scroll()
+            .pb_2()
+            .children(rows)
+    }
+
+    fn render_tags(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let mut rows = Vec::new();
+        if !self.index_ready {
+            rows.push(self.hint("Indexing…", cx));
+        }
+        let tags = self.index.tags();
+        if self.index_ready && tags.is_empty() {
+            rows.push(self.hint("No #tags in this vault yet.", cx));
+        }
+        for (i, (tag, count)) in tags.into_iter().enumerate() {
+            let open = self
+                .open_tag
+                .as_deref()
+                .is_some_and(|t| t.eq_ignore_ascii_case(&tag));
+            let toggle = tag.clone();
+            rows.push(
+                h_flex()
+                    .id(("tag", i))
+                    .px_3()
+                    .py_0p5()
+                    .gap_1p5()
+                    .text_sm()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.accent))
+                    .child(div().text_color(theme.muted_foreground).child(if open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    }))
+                    .child(div().flex_1().truncate().child(format!("#{tag}")))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(count.to_string()),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_tag = if this.open_tag.as_deref() == Some(toggle.as_str()) {
+                            None
+                        } else {
+                            Some(toggle.clone())
+                        };
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+            if open {
+                for (j, path) in self.index.notes_with_tag(&tag).into_iter().enumerate() {
+                    let row = self.note_row(("tagged", i * 10_000 + j), path, false, cx);
+                    rows.push(div().pl_4().child(row).into_any_element());
+                }
+            }
+        }
+        v_flex()
+            .id("tags-panel")
+            .size_full()
+            .overflow_y_scroll()
+            .py_1()
+            .children(rows)
     }
 
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -828,6 +1275,12 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::on_show_split))
             .on_action(cx.listener(Self::on_show_preview))
             .on_action(cx.listener(Self::on_cycle_view))
+            .on_action(cx.listener(Self::on_quick_open))
+            .on_action(cx.listener(Self::on_command_palette))
+            .on_action(cx.listener(Self::on_search_vault))
+            .on_action(cx.listener(Self::on_show_files))
+            .on_action(cx.listener(Self::on_show_links))
+            .on_action(cx.listener(Self::on_show_tags))
             .child(
                 h_resizable("workspace-split")
                     .child(
@@ -838,5 +1291,14 @@ impl Render for Workspace {
                     )
                     .child(resizable_panel().child(main)),
             )
+    }
+}
+
+fn collect_files(nodes: &[Node], out: &mut Vec<String>) {
+    for node in nodes {
+        match &node.children {
+            Some(children) => collect_files(children, out),
+            None => out.push(node.path.clone()),
+        }
     }
 }

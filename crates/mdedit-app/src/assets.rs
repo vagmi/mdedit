@@ -4,7 +4,10 @@ use std::borrow::Cow;
 
 use gpui_kit::{AssetSource, SharedString};
 
-gpui_kit::assets::icon_assets!(ExtraIcons, [Code, Columns2, Eye]);
+gpui_kit::assets::icon_assets!(
+    ExtraIcons,
+    [Code, Columns2, Eye, Folder, Hash, Link, Search]
+);
 
 pub struct Assets;
 

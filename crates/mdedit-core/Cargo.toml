@@ -7,10 +7,14 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 dirs.workspace = true
+grep-matcher.workspace = true
+grep-regex.workspace = true
+grep-searcher.workspace = true
 hex.workspace = true
 ignore.workspace = true
 notify.workspace = true
 notify-debouncer-full.workspace = true
+nucleo-matcher.workspace = true
 sha2.workspace = true
 trash.workspace = true
 serde.workspace = true

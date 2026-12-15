@@ -148,6 +148,18 @@ impl Doc {
         self.refresh_preview(cx);
     }
 
+    /// Moves the cursor to the start of 0-based `line`, showing the editor
+    /// if only the preview was visible.
+    pub fn go_to_line(&mut self, line: u32, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == ViewMode::Preview {
+            self.mode = ViewMode::Split;
+        }
+        self.editor.update(cx, |editor, cx| {
+            editor.set_cursor_position(gpui_kit::base::input::Position::new(line, 0), window, cx)
+        });
+        cx.notify();
+    }
+
     pub fn mode(&self) -> ViewMode {
         self.mode
     }

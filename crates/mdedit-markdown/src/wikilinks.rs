@@ -12,18 +12,29 @@ use pulldown_cmark::{Event, Options, Parser, Tag};
 
 use crate::links::{encode, scheme};
 
-/// Rewrites every wikilink in `source`. `resolve(target)` maps a link target
-/// (without `#heading` or `|label`) to a vault path.
-pub fn rewrite_wikilinks(source: &str, resolve: impl Fn(&str) -> Option<String>) -> String {
+/// One `[[...]]` occurrence outside code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WikiLink {
+    /// Byte range in the source, including a leading `!` for embeds.
+    pub range: Range<usize>,
+    pub embed: bool,
+    /// The note or file name, without `#heading` or `|label`.
+    pub name: String,
+    pub heading: Option<String>,
+    pub label: Option<String>,
+}
+
+/// Finds every wikilink in `source`, skipping code and raw HTML.
+pub fn find_wikilinks(source: &str) -> Vec<WikiLink> {
+    let mut found = Vec::new();
     if !source.contains("[[") {
-        return source.to_string();
+        return found;
     }
     let skip = code_ranges(source);
-    let mut out = String::with_capacity(source.len() + 64);
     let mut last = 0;
     let mut search = 0;
-    while let Some(found) = source[search..].find("[[") {
-        let open = search + found;
+    while let Some(at) = source[search..].find("[[") {
+        let open = search + at;
         search = open + 2;
         let Some(len) = source[open + 2..].find("]]") else {
             break;
@@ -38,29 +49,56 @@ pub fn rewrite_wikilinks(source: &str, resolve: impl Fn(&str) -> Option<String>)
         if start < last || skip.iter().any(|r| r.start < close + 2 && start < r.end) {
             continue;
         }
-        out.push_str(&source[last..start]);
-        out.push_str(&render(inner, embed, &resolve));
+        let (target, label) = match inner.split_once('|') {
+            Some((t, l)) => (t.trim(), Some(l.trim().to_string())),
+            None => (inner.trim(), None),
+        };
+        let (name, heading) = match target.split_once('#') {
+            Some((n, h)) => (n.trim(), Some(h.trim().to_string())),
+            None => (target, None),
+        };
+        found.push(WikiLink {
+            range: start..close + 2,
+            embed,
+            name: name.to_string(),
+            heading,
+            label,
+        });
         last = close + 2;
         search = last;
+    }
+    found
+}
+
+/// Rewrites every wikilink in `source`. `resolve(name)` maps a link's name
+/// (without `#heading` or `|label`) to a vault path.
+pub fn rewrite_wikilinks(source: &str, resolve: impl Fn(&str) -> Option<String>) -> String {
+    let links = find_wikilinks(source);
+    if links.is_empty() {
+        return source.to_string();
+    }
+    let mut out = String::with_capacity(source.len() + 64);
+    let mut last = 0;
+    for link in &links {
+        out.push_str(&source[last..link.range.start]);
+        out.push_str(&render(link, &resolve));
+        last = link.range.end;
     }
     out.push_str(&source[last..]);
     out
 }
 
-fn render(inner: &str, embed: bool, resolve: &impl Fn(&str) -> Option<String>) -> String {
-    let (target, label) = match inner.split_once('|') {
-        Some((t, l)) => (t.trim(), Some(l.trim())),
-        None => (inner.trim(), None),
+fn render(link: &WikiLink, resolve: &impl Fn(&str) -> Option<String>) -> String {
+    let name = link.name.as_str();
+    let fallback = if name.is_empty() {
+        link.heading.as_deref().unwrap_or("")
+    } else {
+        name
     };
-    let (name, heading) = match target.split_once('#') {
-        Some((n, h)) => (n.trim(), Some(h.trim())),
-        None => (target, None),
-    };
-    let display = label.unwrap_or(if name.is_empty() { target } else { name });
-    let display = escape_label(display);
+    let display = escape_label(link.label.as_deref().unwrap_or(fallback));
     let resolved = if name.is_empty() { None } else { resolve(name) };
 
-    if embed
+    if link.embed
         && let Some(path) = &resolved
         && !path.to_lowercase().ends_with(".md")
     {
@@ -68,7 +106,9 @@ fn render(inner: &str, embed: bool, resolve: &impl Fn(&str) -> Option<String>) -
     }
     let url = match resolved {
         Some(path) => {
-            let fragment = heading
+            let fragment = link
+                .heading
+                .as_deref()
                 .map(|h| format!("#{}", encode(h)))
                 .unwrap_or_default();
             format!("{}{}{fragment}", scheme::NOTE, encode(&path))
@@ -90,7 +130,7 @@ fn escape_label(label: &str) -> String {
 }
 
 /// Byte ranges of code spans, code blocks and HTML, where `[[` is literal.
-fn code_ranges(source: &str) -> Vec<Range<usize>> {
+pub(crate) fn code_ranges(source: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;

@@ -2,6 +2,9 @@ mod app;
 mod assets;
 mod dialogs;
 mod doc;
+mod palette;
+mod quick_open;
+mod search_panel;
 mod welcome;
 mod workspace;
 
@@ -21,7 +24,13 @@ actions!(
         ShowEditor,
         ShowSplit,
         ShowPreview,
-        CycleView
+        CycleView,
+        QuickOpenFile,
+        CommandPalette,
+        SearchVault,
+        ShowFiles,
+        ShowLinks,
+        ShowTags,
     ]
 );
 
@@ -43,6 +52,10 @@ fn main() {
                 KeyBinding::new("cmd-shift-n", NewFolder, None),
                 KeyBinding::new("cmd-w", CloseTab, None),
                 KeyBinding::new("cmd-e", CycleView, None),
+                KeyBinding::new("cmd-o", QuickOpenFile, None),
+                KeyBinding::new("cmd-p", CommandPalette, None),
+                KeyBinding::new("cmd-shift-p", CommandPalette, None),
+                KeyBinding::new("cmd-shift-f", SearchVault, None),
                 KeyBinding::new("cmd-1", ShowEditor, None),
                 KeyBinding::new("cmd-2", ShowSplit, None),
                 KeyBinding::new("cmd-3", ShowPreview, None),
@@ -59,7 +72,17 @@ fn main() {
                     MenuItem::action("Close Tab", CloseTab),
                     MenuItem::action("Close Vault", CloseVault),
                 ]),
+                Menu::new("Go").items([
+                    MenuItem::action("Open File…", QuickOpenFile),
+                    MenuItem::action("Command Palette…", CommandPalette),
+                    MenuItem::action("Search in Vault", SearchVault),
+                ]),
                 Menu::new("View").items([
+                    MenuItem::action("Files", ShowFiles),
+                    MenuItem::action("Search", SearchVault),
+                    MenuItem::action("Links and Backlinks", ShowLinks),
+                    MenuItem::action("Tags", ShowTags),
+                    MenuItem::separator(),
                     MenuItem::action("Editor Only", ShowEditor),
                     MenuItem::action("Editor and Preview", ShowSplit),
                     MenuItem::action("Preview Only", ShowPreview),
