@@ -10,6 +10,8 @@ categories = ["graphics", "parser-implementations"]
 
 [dependencies]
 anyhow.workspace = true
+# Subsets CFF (OpenType) fonts for SVG export; TrueType goes through font_subset.rs, which keeps GSUB/GPOS.
+allsorts = { version = "0.17", default-features = false, features = ["flate2_rust"] }
 base64 = "0.22"
 html5ever = "0.27"
 # lz-string, which Obsidian drawings are compressed with.

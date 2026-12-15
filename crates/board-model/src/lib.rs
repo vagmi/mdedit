@@ -15,6 +15,7 @@ pub mod arrow_text;
 pub mod binding;
 pub mod bounds;
 pub mod bucket_fill;
+pub mod bundled_fonts;
 pub mod charts;
 pub mod clock;
 pub mod clipboard;

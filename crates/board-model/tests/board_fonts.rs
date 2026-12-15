@@ -10,7 +10,7 @@ mod board {
     use board_model::consts::{DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, font_family as ff};
     use board_model::display::{Paint, text_run};
     use board_model::export_svg::{SvgExportOpts, export_to_svg};
-    use board_model::font_subset::{covers, mapped_chars, subset};
+    use board_model::font_subset::{covers, mapped_chars, media_type, subset};
     use board_model::new_element::{ElementOpts, TextOpts, new_text_element};
     use board_model::text_measure::*;
     use board_model::types::TextAlign;
@@ -127,6 +127,35 @@ mod board {
             for &c in &want { assert_eq!(adv(&sub, c), adv(&subset(font, &[c], false).unwrap(), c), "{c}"); }
         }
         assert!(subset(EXCALIFONT, &['中'], true).is_none(), "nothing to keep");
+    }
+
+    fn has_table(font: &[u8], tag: &[u8; 4]) -> bool { (0..u16_at(font, 4) as usize).any(|i| &font[12 + i * 16..16 + i * 16] == tag) }
+
+    /// A TrueType subset that keeps glyph ids keeps the layout tables, so
+    /// exported text keeps its kerning (upstream's HarfBuzz subsets do too).
+    #[test]
+    fn truetype_subsets_keep_layout_tables() {
+        let sub = subset(NUNITO, &['A', 'V'], true).unwrap();
+        assert!(has_table(NUNITO, b"GPOS") && has_table(&sub, b"GPOS") && has_table(&sub, b"GSUB"));
+        assert_eq!(media_type(&sub), "font/ttf");
+    }
+
+    /// A CFF font (a custom family's `.otf`) is cut down by allsorts:
+    /// renumbered glyphs, a Unicode `cmap`, no layout tables.
+    #[test]
+    fn cff_subsets_go_through_allsorts() {
+        static CFF: &[u8] = include_bytes!("fixtures/fonts/cff-sample.otf");
+        use allsorts::{binary::read::ReadScope, font::{Font, MatchingPresentation}, font_data::FontData};
+        let sub = subset(CFF, &['A', 'b', 'Q'], false).unwrap();
+        assert!(sub.starts_with(b"OTTO") && sub.len() < CFF.len());
+        assert_eq!(media_type(&sub), "font/otf");
+        let data = ReadScope::new(&sub).read::<FontData<'_>>().unwrap();
+        let mut font = Font::new(data.table_provider(0).unwrap()).unwrap();
+        assert_eq!(font.num_glyphs(), 3, ".notdef, A, b (no Q in the font)");
+        let glyph = |f: &mut Font<_>, c: char| f.lookup_glyph_index(c, MatchingPresentation::NotRequired, None).0;
+        assert!(glyph(&mut font, 'A') != 0 && glyph(&mut font, 'b') != 0);
+        assert_eq!((glyph(&mut font, 'B'), glyph(&mut font, 'Q')), (0, 0));
+        assert!(subset(CFF, &['Q'], false).is_none(), "nothing to keep");
     }
 
     /// A character's glyph in a subset (its format 12 `cmap`).

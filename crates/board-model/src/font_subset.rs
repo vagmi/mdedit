@@ -12,6 +12,11 @@
 //!
 //! Either way `cmap` is rebuilt for the asked characters only (formats 4
 //! and 12), `loca` is written long, `post` becomes version 3 (no names).
+//!
+//! A CFF font (`OTTO`: a custom family's OpenType file) goes through
+//! allsorts instead, whose subsetter keeps no layout tables: its SVG text
+//! loses kerning and ligatures, unlike upstream's. allsorts isn't used for
+//! TrueType because of that.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -145,6 +150,9 @@ fn checksum(d: &[u8]) -> u32 {
 pub fn subset(font: &[u8], chars: &[char], keep_layout: bool) -> Option<Vec<u8>> {
     let tabs = tables(font)?;
     let get = |t: &[u8; 4]| tabs.iter().find(|x| &x.0 == t).map(|x| x.1);
+    if get(b"glyf").is_none() && (get(b"CFF ").is_some() || get(b"CFF2").is_some()) {
+        return subset_cff(font, get(b"cmap")?, chars);
+    }
     let (head, maxp, hhea, hmtx, loca, glyf, cmap) = (get(b"head")?, get(b"maxp")?, get(b"hhea")?, get(b"hmtx")?, get(b"loca")?, get(b"glyf")?, get(b"cmap")?);
     let num = u16_at(maxp, 4)? as usize;
     let long = u16_at(head, 50)? == 1;
@@ -236,6 +244,24 @@ pub fn subset(font: &[u8], chars: &[char], keep_layout: bool) -> Option<Vec<u8>>
     if let Some(h) = head_at { let adj = 0xB1B0_AFBAu32.wrapping_sub(checksum(&out)); out[h + 8..h + 12].copy_from_slice(&adj.to_be_bytes()); }
     Some(out)
 }
+
+/// A CFF font cut down by allsorts: the asked characters' glyphs,
+/// renumbered, a Unicode `cmap`, no layout tables.
+fn subset_cff(font: &[u8], cmap: &[u8], chars: &[char]) -> Option<Vec<u8>> {
+    use allsorts::{binary::read::ReadScope, font_data::FontData, subset::{CmapTarget, SubsetProfile}};
+    let mut glyphs: Vec<u16> = vec![0];
+    for (_, g) in lookup(cmap, chars)? {
+        if !glyphs.contains(&g) { glyphs.push(g); }
+    }
+    if glyphs.len() == 1 { return None; }
+    let data = ReadScope::new(font).read::<FontData<'_>>().ok()?;
+    let provider = data.table_provider(0).ok()?;
+    allsorts::subset::subset(&provider, &glyphs, &SubsetProfile::Minimal, CmapTarget::Unicode).ok()
+}
+
+/// The `@font-face` media type of a font file: `font/otf` for CFF outlines,
+/// else `font/ttf`.
+pub fn media_type(font: &[u8]) -> &'static str { if font.starts_with(b"OTTO") { "font/otf" } else { "font/ttf" } }
 
 /// Whether the font maps `c` (any Unicode `cmap` subtable).
 pub fn covers(font: &[u8], c: char) -> bool {

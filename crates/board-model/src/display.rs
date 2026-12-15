@@ -207,6 +207,9 @@ pub fn theme_color(c: Rgba, ty: ElementType, dark: bool) -> Rgba {
     if !dark { return c; }
     if ty == ElementType::StickyNote && c.r == 0 && c.g == 0 && c.b == 0 && c.a < 255 { return c; }
     if ty == ElementType::MagicFrame && c == color_or_black(MAGIC_FRAME_STROKE_COLOR) { return apply_dark_mode_filter(color_or_black(MAGIC_FRAME_STROKE_COLOR_DARK)); }
+    // a frame's name: `nameColorDarkTheme` itself (exports un-filter it
+    // before the renderer filters it, `addFrameLabelsAsTextElements`)
+    if matches!(ty, ElementType::Frame | ElementType::MagicFrame) && c == color_or_black(FrameStyle::NAME_COLOR_LIGHT) { return color_or_black(FrameStyle::NAME_COLOR_DARK); }
     apply_dark_mode_filter(c)
 }
 

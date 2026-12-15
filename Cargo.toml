@@ -4,6 +4,7 @@ members = ["crates/*"]
 # The sync plugin is a wasm guest; build it explicitly for the wasm target.
 default-members = [
     "crates/board-model",
+    "crates/board-editor",
     "crates/mdedit-core",
     "crates/mdedit-markdown",
     "crates/mdedit-plugin-host",

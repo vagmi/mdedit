@@ -1,7 +1,7 @@
 {
   "name": "excalidraw-oracle",
   "private": true,
-  "description": "Runs upstream Excalidraw to produce the goldens board-model and board-editor are tested against (docs/excalidraw-support.md \u00a77).",
+  "description": "Runs upstream Excalidraw to produce the goldens board-model and board-editor are tested against (docs/excalidraw-support.md §7).",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -12,6 +12,7 @@
     "@excalidraw/excalidraw": "0.18.0-0d9da45",
     "@excalidraw/math": "0.18.0-0d9da45",
     "@excalidraw/sloppy": "0.18.0-0d9da45",
+    "canvas": "3.2.5",
     "esbuild": "0.25.12",
     "jsdom": "26.1.0",
     "lz-string": "1.5.0",
@@ -21,10 +22,13 @@
     "build": "node lib/build.mjs",
     "gen:rough": "node gen/rough.mjs sloppy ../../crates/board-model/tests/fixtures/oracle/rough.json",
     "gen:format": "node gen/format.mjs ../../crates/board-model/tests/fixtures/corpus ../../crates/board-model/tests/fixtures/oracle/format",
-    "gen": "npm run build && npm run gen:rough && npm run gen:format && npm run gen:reconcile && npm run gen:obsidian && npm run gen:wedge-labels",
+    "gen": "npm run build && npm run gen:rough && npm run gen:format && npm run gen:reconcile && npm run gen:obsidian && npm run gen:wedge-labels && npm run gen:freedraw && npm run gen:text-metrics && npm run gen:render",
     "gen:reconcile": "node gen/reconcile.mjs ../../crates/board-model/tests/fixtures/oracle/reconcile.json",
     "gen:obsidian": "node gen/obsidian.mjs ../../crates/board-model/tests/fixtures/obsidian ../../crates/board-model/tests/fixtures/oracle",
     "gen:scenarios": "node gen/scenarios.mjs ../../crates/board-model/tests/fixtures/oracle/scenarios",
-    "gen:wedge-labels": "node gen/wedge-labels.mjs ../../crates/board-model/tests/fixtures/oracle/wedge-labels.json"
+    "gen:wedge-labels": "node gen/wedge-labels.mjs ../../crates/board-model/tests/fixtures/oracle/wedge-labels.json",
+    "gen:text-metrics": "node gen/text-metrics.mjs ../../crates/board-editor/tests/fixtures/oracle/text-metrics.json",
+    "gen:render": "node gen/render.mjs ../../crates/board-model/tests/fixtures/corpus ../../crates/board-editor/tests/fixtures/oracle/render",
+    "gen:freedraw": "node gen/freedraw.mjs ../../crates/board-model/tests/fixtures/oracle/freedraw.json"
   }
 }

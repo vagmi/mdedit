@@ -1,0 +1,27 @@
+[package]
+name = "board-editor"
+description = "An Excalidraw board editor: the editing controller (tools, gestures, actions, undo) and text with the bundled fonts, headless; a gpui view to come."
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+keywords = ["excalidraw", "whiteboard", "diagram", "editor"]
+categories = ["graphics", "gui"]
+
+[dependencies]
+board-model = { path = "../board-model" }
+# Shaping (the HarfBuzz port) and font reading, metrics and outlines (fontations; the model harfrust shapes with).
+harfrust = "0.16"
+read-fonts = "0.47"
+rustc-hash = "2.1"
+
+[dev-dependencies]
+serde_json.workspace = true
+# The test-only raster backend compared with upstream's canvas (tests/common/raster.rs).
+tiny-skia = "0.12"
+base64 = "0.22"
+# Rasterizes SVG images and both sides of the SVG export comparison (tests/oracle_render.rs); fonts only those a test loads.
+resvg = { version = "0.51", default-features = false, features = ["text", "fontdb", "raster-images"] }
+
+[lints.clippy]
+type_complexity = "allow"
+too_many_arguments = "allow"

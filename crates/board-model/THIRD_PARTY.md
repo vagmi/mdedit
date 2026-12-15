@@ -36,3 +36,7 @@ outlines, advances, kerning and OpenType features unchanged.
 
 Xiaolai SC (CJK) isn't included: it is fetched on demand
 (docs/excalidraw-support.md §5.1). Liberation Sans is left out, as in quiet-md.
+
+`tests/fixtures/fonts/cff-sample.otf` is a few Comic Shanns glyphs with CFF
+outlines (MIT, as above), made by `tests/fixtures/fonts/make-cff.py` for the
+SVG export test of CFF subsetting.

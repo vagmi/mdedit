@@ -1,7 +1,7 @@
 # excalidraw-oracle
 
-Runs upstream Excalidraw in Node to make the goldens `board-model` (and later
-`board-editor`) are tested against. See docs/excalidraw-support.md §7.
+Runs upstream Excalidraw in Node to make the goldens `board-model` and
+`board-editor` are tested against. See docs/excalidraw-support.md §7.
 
 The pin is `@excalidraw/*@0.18.0-0d9da45` (npm `next`, 2026-12-12), set
 exactly in `package.json` and `package-lock.json`.
@@ -19,8 +19,17 @@ npm run gen:scenarios    # replay scenarios/*.json in the real app
 | `gen/format.mjs` | `crates/board-model/tests/fixtures/oracle/format/` | Each corpus file read and written back by upstream's `restoreElements`, `restoreAppState` and `serializeAsJSON` |
 | `gen/reconcile.mjs` | `…/oracle/reconcile.json` | `reconcileElements` on local and remote pairs |
 | `gen/obsidian.mjs` | `…/fixtures/obsidian/`, `…/oracle/lz-string.json` | Our own drawings in the Obsidian plugin's `.excalidraw.md` layout, and npm `lz-string`'s output (no plugin code or files: the plugin is AGPL-3.0) |
+| `gen/wedge-labels.mjs` | `…/oracle/wedge-labels.json` | Where upstream puts a pie wedge's label |
+| `gen/freedraw.mjs` | `…/oracle/freedraw.json` | `getFreedrawOutlinePoints` on restored freedraw elements: perfect-freehand (variable width) and laser-pointer (constant width) |
+| `gen/text-metrics.mjs` | `crates/board-editor/tests/fixtures/oracle/text-metrics.json` | node-canvas `measureText` with the bundled fonts, and upstream's `wrapText` / `measureText` on those widths |
+| `gen/render.mjs` | `crates/board-editor/tests/fixtures/oracle/render/` | Each corpus scene (but `custom-fonts`) exported by `exportScene`: canvas PNGs (light 1×, 2×, dark 1×) and SVGs (light, dark; fonts not inlined) |
 | `gen/scenarios.mjs` | `…/oracle/scenarios/` | Each `scenarios/*.json` replayed in the real `<Excalidraw />` by `upstream-tests/oracle-scenarios.test.tsx`, run with upstream's vitest and test helpers: elements, selection, tool, undo/redo depth, and the file it saves and reloads |
 
+- **Canvas**: `lib/canvas.mjs` registers the bundled fonts with node-canvas
+  (`canvas` 3.2.5, pinned) under Excalidraw's family names, and stands in for
+  `Path2D` (node-canvas has none; upstream only fills freedraw paths with
+  it). Helvetica can't be registered over the system's: Helvetica text is
+  drawn with the system font, so the render goldens are made on macOS.
 - **Bundling**: `@excalidraw/{element,math,common,sloppy}` load in plain Node.
   `@excalidraw/excalidraw` doesn't, so `lib/build.mjs` bundles the parts we
   call with esbuild, and `lib/dom.mjs` supplies a jsdom `window`.

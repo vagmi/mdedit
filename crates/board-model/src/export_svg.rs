@@ -12,7 +12,7 @@
 //! data rounded to `MAX_DECIMALS_FOR_SVG_EXPORT`, text as `<text>` lines with
 //! the font family names, images as `<symbol>` + `<use>`, the fonts inlined
 //! as `@font-face` data URLs (`font_faces`). Differences: fonts are TrueType
-//! subsets (`font_subset.rs`), not woff2, the `<metadata>` is left empty
+//! (or, for a CFF custom font, OpenType) subsets (`font_subset.rs`), not woff2, the `<metadata>` is left empty
 //! (the caller puts the scene in when it embeds one: `encode_svg_base64_payload`),
 //! and element opacity is multiplied into each paint's opacity.
 
@@ -172,7 +172,9 @@ fn write_image(o: &mut String, img: &ImageItem, cx: &mut Ctx, ed: &ElementDispla
     }
     // the element group's transform, shifted by the crop
     let (acx, acy) = (ed.center[0] + ncx, ed.center[1] + ncy);
-    let _ = write!(o, r#"<g transform="translate({} {}) rotate({} {} {})"{attrs}>"#, js_number(ed.origin[0] - ncx), js_number(ed.origin[1] - ncy),
+    // an SVG image is inverted in the dark theme (DARK_THEME_FILTER)
+    let filter = if cx.dark && fd.mime_type == "image/svg+xml" { r#" filter="invert(93%) hue-rotate(180deg)""# } else { "" };
+    let _ = write!(o, r#"<g{filter} transform="translate({} {}) rotate({} {} {})"{attrs}>"#, js_number(ed.origin[0] - ncx), js_number(ed.origin[1] - ncy),
         js_number(ed.angle.to_degrees()), js_number(acx), js_number(acy));
     let _ = write!(o, r##"<use href="#{symbol}" width="{}" height="{}" opacity="{}""##, js_number(rw + ncx), js_number(rh + ncy), js_number(cx.opacity));
     if img.flip != [1., 1.] {
@@ -205,7 +207,17 @@ fn write_element(o: &mut String, ed: &ElementDisplay, offset: [f64; 2], cx: &mut
             let _ = write!(o, r#" mask="url(#{mask})""#);
         }
         o.push('>');
-        for it in &ed.items { write_item(o, it, cx, ed); }
+        for it in &ed.items {
+            match it {
+                // staticSvgScene draws every frame outline in
+                // FRAME_STYLE.strokeColor; the canvas gives a magic frame its own
+                DisplayItem::Path { cmds, fill: None, stroke: Some(st) } if ed.ty == super::types::ElementType::MagicFrame => {
+                    let stroke = Some(Stroke { paint: Paint::Color(color_or_black(FrameStyle::STROKE_COLOR)), ..st.clone() });
+                    write_item(o, &DisplayItem::Path { cmds: cmds.clone(), fill: None, stroke }, cx, ed);
+                }
+                _ => write_item(o, it, cx, ed),
+            }
+        }
         o.push_str("</g>");
     }
     for c in close.into_iter().rev() { o.push_str(c); }
@@ -235,14 +247,31 @@ fn font_faces(elements: &[Element]) -> String {
         let (Some(name), Some(font)) = (font_or_fallback_name(f), font_source(f)) else { continue };
         let Some(sub) = super::font_subset::subset(font, &chars[&f], f != XIAOLAI_FALLBACK) else { continue };
         use base64::Engine;
-        faces.push(format!("@font-face {{ font-family: {name}; src: url(data:font/ttf;base64,{}); }}", base64::engine::general_purpose::STANDARD.encode(sub)));
+        faces.push(format!("@font-face {{ font-family: {name}; src: url(data:{};base64,{}); }}", super::font_subset::media_type(&sub), base64::engine::general_purpose::STANDARD.encode(&sub)));
     }
     let delimiter = "\n      ";
     format!(r#"<style class="style-fonts">{delimiter}{}</style>"#, faces.join(delimiter))
 }
 
-/// `exportToSvg`: the non-deleted `elements` as a standalone SVG document.
-pub fn export_to_svg(elements: &[Element], files: &BTreeMap<String, FileData>, m: &dyn Measure, opts: &SvgExportOpts) -> String {
+/// What an export draws and where (`configExportDimension` at scale 1):
+/// shared by SVG export and canvas backends, so both frame a scene alike.
+pub struct PreparedExport {
+    /// The non-deleted, visible elements (only the exported frame's, when
+    /// there is one), in scene order.
+    pub live: Vec<Element>,
+    /// Their display list (`scene_display`).
+    pub list: Vec<ElementDisplay>,
+    /// The exported area in scene units, padding included.
+    pub width: f64,
+    pub height: f64,
+    /// Scene to export coordinates: a scene point plus this.
+    pub offset: [f64; 2],
+}
+
+/// The elements an export draws, their display list and its frame (the
+/// common bounds of the root elements and frame labels, plus `padding`;
+/// an exported frame's own bounds without padding).
+pub fn prepare_export(elements: &[Element], m: &dyn Measure, opts: &SvgExportOpts) -> PreparedExport {
     let mut live: Vec<Element> = elements.iter().filter(|e| !e.is_deleted && !is_invisibly_small_element(e)).cloned().collect();
     let frame = opts.exporting_frame.as_deref().and_then(|id| live.iter().find(|e| e.id == id && e.is_frame_like())).cloned();
     if let Some(f) = &frame {
@@ -250,6 +279,7 @@ pub fn export_to_svg(elements: &[Element], files: &BTreeMap<String, FileData>, m
         let keep: rustc_hash::FxHashSet<String> = super::frame::get_elements_overlapping_frame(&live, f, &all).into_iter().map(|e| e.id.clone()).chain([f.id.clone()]).collect();
         live.retain(|e| keep.contains(&e.id));
     }
+    // getFrameRenderingConfig: an exported frame's name and outline aren't drawn
     let frames = if frame.is_some() { RenderOpts { frame_outline: false, frame_name: false, frame_clip: true } } else { opts.frames };
     let map: FxHashMap<&str, &Element> = live.iter().map(|e| (e.id.as_str(), e)).collect();
     let list = scene_display(&live, &map, m, &frames);
@@ -264,8 +294,15 @@ pub fn export_to_svg(elements: &[Element], files: &BTreeMap<String, FileData>, m
     }
     if live.is_empty() { b = [0., 0., 0., 0.]; }
     let p = if frame.is_some() { 0. } else { opts.padding };
-    let (w, h) = ((b[2] - b[0]).abs() + p * 2., (b[3] - b[1]).abs() + p * 2.);
+    let (width, height) = ((b[2] - b[0]).abs() + p * 2., (b[3] - b[1]).abs() + p * 2.);
     let offset = [-(b[0] - p), -(b[1] - p)];
+    PreparedExport { live, list, width, height, offset }
+}
+
+/// `exportToSvg`: the non-deleted `elements` as a standalone SVG document.
+pub fn export_to_svg(elements: &[Element], files: &BTreeMap<String, FileData>, m: &dyn Measure, opts: &SvgExportOpts) -> String {
+    let PreparedExport { live, list, width: w, height: h, offset } = prepare_export(elements, m, opts);
+    let map: FxHashMap<&str, &Element> = live.iter().map(|e| (e.id.as_str(), e)).collect();
 
     let mut defs = String::new();
     let mut symbols = FxHashMap::default();

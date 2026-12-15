@@ -406,17 +406,17 @@ fn freedraw_streamline(e: &Element) -> f64 { e.freedraw().map_or(super::consts::
 fn ease_out_sine(t: f64) -> f64 { (t * PI / 2.).sin() }
 
 /// `getFreedrawOutlinePoints`: the ink outline, local coordinates.
-///
-/// Constant-width strokes upstream come from `@excalidraw/laser-pointer`
-/// (pressure pinned to 1, size `strokeWidth * 1.4` as the radius); we
-/// approximate them with perfect-freehand without thinning at the same
-/// radius.
+/// Variable-width strokes are perfect-freehand's; constant-width ones
+/// `@excalidraw/laser-pointer`'s (`getConstantWidthFreedrawOutline`: radius
+/// `strokeWidth * 1.4`, every point at pressure 1, `simplify` 0, the outline
+/// of the stable and tail points without closing the stroke).
 pub fn get_freedraw_outline_points(e: &Element) -> Vec<Point> {
     let Some(f) = e.freedraw().filter(|_| e.drawable()) else { return vec![] };
     if f.stroke_options.variability == StrokeVariability::Constant {
-        let input: Vec<InputPoint> = f.points.iter().map(|&point| InputPoint { point, pressure: Some(1.) }).collect();
-        let o = StrokeOptions { size: e.stroke_width * CONSTANT_SIZE_FACTOR * 2., thinning: 0., smoothing: VARIABLE_SMOOTHING, streamline: freedraw_streamline(e), simulate_pressure: false, last: true, ..Default::default() };
-        return get_stroke(&input, &o);
+        use super::laser::{LaserPointer, LaserPointerOptions};
+        let mut lp = LaserPointer::new(LaserPointerOptions { size: e.stroke_width * CONSTANT_SIZE_FACTOR, streamline: freedraw_streamline(e), keep_head: false });
+        for &[x, y] in &f.points { lp.add_point([x, y, 1.]); }
+        return lp.get_stroke_outline(None, &|c| c.pressure.max(0.1));
     }
     let input: Vec<InputPoint> = if f.simulate_pressure {
         f.points.iter().map(|&point| InputPoint { point, pressure: None }).collect()
