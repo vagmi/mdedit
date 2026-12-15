@@ -1,6 +1,6 @@
 //! Links to elements, after Excalidraw `element/src/elementLink.ts`,
 //! `actions/actionElementLink.ts` (what can be linked) and the link targets of
-//! `components/App.viewport.ts` (`getElementsFromId`) @ 3a317b5.
+//! `components/App.viewport.ts` (`getElementsFromId`) @ 0d9da45.
 //!
 //! Same link form as upstream: the board's own URL with `?element=<id>`
 //! (`defaultGetElementLinkFromSelection`). The host chooses that URL (upstream:

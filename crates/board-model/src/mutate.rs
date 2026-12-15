@@ -1,5 +1,5 @@
 //! Element updates that keep `version`, `versionNonce` and `updated` honest.
-//! Port of Excalidraw `packages/element/src/mutateElement.ts` @ 3a317b5.
+//! Port of Excalidraw `packages/element/src/mutateElement.ts` @ 0d9da45.
 //!
 //! Upstream passes a partial object of updates; here the update is a closure
 //! over the element, and "did anything change" is decided by comparing the

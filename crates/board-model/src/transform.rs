@@ -1,6 +1,6 @@
 //! Element skeletons to elements. Port of Excalidraw
 //! `packages/element/src/transform.ts` (`convertToExcalidrawElements`)
-//! @ 3a317b5: shapes, text, lines and arrows, images, frames, sticky notes
+//! @ 0d9da45: shapes, text, lines and arrows, images, frames, sticky notes
 //! from partial descriptions, with labels on containers and arrows, arrows
 //! bound to existing elements by id or to shapes / texts created for their
 //! ends, bound arrows placed by their bindings, and frames sized around
@@ -72,6 +72,8 @@ fn opts_from(o: &Obj) -> ElementOpts {
     let d = ElementOpts::default();
     ElementOpts {
         id: text_of(o, "id"), x: num(o, "x").unwrap_or(0.), y: num(o, "y").unwrap_or(0.),
+        // an ellipse skeleton's arc (upstream f50332d53)
+        arc: crate::ellipse_arc::normalize_ellipse_arc_value(o.get("arc")),
         stroke_color: text_of(o, "strokeColor").unwrap_or(d.stroke_color), background_color: text_of(o, "backgroundColor").unwrap_or(d.background_color),
         fill_style: o.get("fillStyle").and_then(Value::as_str).and_then(FillStyle::parse).unwrap_or(d.fill_style),
         stroke_width: num(o, "strokeWidth").unwrap_or(d.stroke_width),

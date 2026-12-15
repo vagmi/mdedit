@@ -1,5 +1,5 @@
 //! Elements taken apart into segments and cubics for hit tests. Port of the
-//! shape half of Excalidraw `element/src/utils.ts` @ 3a317b5
+//! shape half of Excalidraw `element/src/utils.ts` @ 0d9da45
 //! (`deconstructLinearOrFreeDrawElement`, `getLinearElementPathSegments`,
 //! `deconstructRectanguloidElement`, `getDiamondBaseCorners`,
 //! `deconstructDiamondElement`, `getAllMidpoints`). The midpoint snapping and

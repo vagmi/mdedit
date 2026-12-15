@@ -1,5 +1,5 @@
 //! List markers advanced by duplication (`1. foo` duplicates as `2. foo`).
-//! Port of Excalidraw `packages/element/src/listMarker.ts` @ 3a317b5.
+//! Port of Excalidraw `packages/element/src/listMarker.ts` @ 0d9da45.
 //! Upstream's lookahead `(?=\s|$)` is checked by hand after the match; `\s`
 //! and `\d` keep their JavaScript meaning. Indices are byte offsets
 //! (upstream: UTF-16 units).

@@ -1,5 +1,5 @@
 //! The element model. Port of Excalidraw `packages/element/src/types.ts` and
-//! `typeChecks.ts` @ 3a317b5. One struct carries the shared fields; `Kind`
+//! `typeChecks.ts` @ 0d9da45. One struct carries the shared fields; `Kind`
 //! carries what each element type adds. JSON reading lives in `restore.rs`,
 //! writing in `json.rs`; keys we don't model are kept in `extra`.
 

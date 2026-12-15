@@ -1,5 +1,5 @@
 //! Element constructors. Port of Excalidraw `packages/element/src/newElement.ts`
-//! @ 3a317b5. `ElementOpts` is `ElementConstructorOpts`: fields upstream
+//! @ 0d9da45. `ElementOpts` is `ElementConstructorOpts`: fields upstream
 //! leaves optional and treats `undefined` specially are `Option`s.
 //! `refreshTextDimensions` / `getAdjustedDimensions` need text wrapping and
 //! arrow label positions and move with them to the text module.
@@ -46,6 +46,8 @@ pub struct ElementOpts {
     pub link: Option<String>,
     pub locked: bool,
     pub custom_data: Option<Value>,
+    /// For an ellipse: the part of it to draw, normalized (upstream f50332d53).
+    pub arc: Option<crate::ellipse_arc::EllipseArc>,
 }
 
 impl Default for ElementOpts {
@@ -57,7 +59,7 @@ impl Default for ElementOpts {
             fill_style: FillStyle::Solid, stroke_width: DEFAULT_STROKE_WIDTH, stroke_style: StrokeStyle::Solid,
             roundness: None, roughness: DEFAULT_ROUGHNESS, opacity: DEFAULT_OPACITY,
             width: 0., height: 0., angle: 0., group_ids: vec![], frame_id: None, index: None, bound_elements: None,
-            seed: None, version: None, version_nonce: None, created: None, link: None, locked: false, custom_data: None,
+            seed: None, version: None, version_nonce: None, created: None, link: None, locked: false, custom_data: None, arc: None,
         }
     }
 }
@@ -73,7 +75,7 @@ impl ElementOpts {
             roughness: e.roughness, opacity: e.opacity, width: e.width, height: e.height, angle: e.angle,
             group_ids: e.group_ids.clone(), frame_id: e.frame_id.clone(), index: e.index.clone(), bound_elements: e.bound_elements.clone(),
             seed: Some(e.seed), version: Some(e.version), version_nonce: Some(e.version_nonce), created: Some(e.created),
-            link: e.link.clone(), locked: e.locked, custom_data: e.custom_data.clone(),
+            link: e.link.clone(), locked: e.locked, custom_data: e.custom_data.clone(), arc: crate::ellipse_arc::arc_of(e),
         }
     }
 }
@@ -103,7 +105,7 @@ pub fn new_element(ty: ElementType, o: ElementOpts) -> Element {
     let kind = match ty {
         ElementType::Selection => Kind::Selection,
         ElementType::Diamond => Kind::Diamond,
-        ElementType::Ellipse => Kind::Ellipse { arc: None },
+        ElementType::Ellipse => Kind::Ellipse { arc: o.arc.and_then(|a| crate::ellipse_arc::normalize_ellipse_arc(a.start, a.sweep)) },
         _ => Kind::Rectangle,
     };
     new_element_base(kind, o)

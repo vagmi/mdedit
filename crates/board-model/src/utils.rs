@@ -1,5 +1,5 @@
 //! Element helpers that don't need geometry beyond points. Port of the
-//! non-rendering parts of Excalidraw @ 3a317b5: `element/src/utils.ts`
+//! non-rendering parts of Excalidraw @ 0d9da45: `element/src/utils.ts`
 //! (`isPathALoop`, `getCornerRadius`), `element/src/comparisons.ts`,
 //! `element/src/index.ts` (scene version hashes, non-deleted filters),
 //! `element/src/sizeHelpers.ts` (`isInvisiblySmallElement`,

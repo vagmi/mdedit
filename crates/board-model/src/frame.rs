@@ -1,5 +1,5 @@
 //! Frames: membership, children, clipping. Port of Excalidraw
-//! `packages/element/src/frame.ts` @ 3a317b5. Magic frames are frames here
+//! `packages/element/src/frame.ts` @ 0d9da45. Magic frames are frames here
 //! (`is_frame_like`). Geometry shared with bounds lives in `bounds.rs`
 //! (`is_element_intersecting_frame`, `element_overlaps_with_frame`,
 //! `get_containing_frame`, `is_frame_clippable`).

@@ -1,6 +1,6 @@
 //! Transform handles and which one is under the pointer. Port of Excalidraw
 //! `element/src/transformHandles.ts` and `element/src/resizeTest.ts` @
-//! 3a317b5. Zoom is a plain number; `EditorInterface` reduces to
+//! 0d9da45. Zoom is a plain number; `EditorInterface` reduces to
 //! `can_resize_from_sides` (false on phones) and the selection check of
 //! `resizeTest` to an `is_selected` flag.
 

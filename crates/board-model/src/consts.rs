@@ -1,5 +1,5 @@
 //! Constants used by the board. Port of the relevant part of Excalidraw
-//! `packages/common/src/constants.ts` @ 3a317b5 (browser, collaboration and
+//! `packages/common/src/constants.ts` @ 0d9da45 (browser, collaboration and
 //! UI-library constants are left out).
 
 use std::f64::consts::PI;

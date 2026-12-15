@@ -1,5 +1,5 @@
 //! Elbow arrow routing. Port of Excalidraw `element/src/elbowArrow.ts` and
-//! `common/src/binary-heap.ts` @ 3a317b5: the simple one/two-corner route,
+//! `common/src/binary-heap.ts` @ 0d9da45: the simple one/two-corner route,
 //! the A* route on a non-uniform grid around the connected elements, fixed
 //! segments (moving, releasing, keeping them while the ends move), the
 //! "special" extra corner at a bound end, and renormalizing.

@@ -1,5 +1,5 @@
 //! Image cropping. Port of Excalidraw `packages/element/src/cropElement.ts`
-//! @ 3a317b5. The functions return the geometry and crop to apply (upstream
+//! @ 0d9da45. The functions return the geometry and crop to apply (upstream
 //! returns a partial element for `mutateElement`); `CropUpdate::apply` does
 //! that. `crop: None` in an update means "back to uncropped".
 //!

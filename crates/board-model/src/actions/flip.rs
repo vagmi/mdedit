@@ -39,7 +39,14 @@ pub fn flip_elements(ids: &[String], scene: &mut Scene, dir: FlipDirection, ctx:
         }
         return;
     }
-    let bb = get_common_bounding_box(selected.iter(), &*scene);
+    // the selection's box without the labels of wedges, which aren't part of
+    // what's flipped: they're outside their ellipses, on the other side once
+    // flipped (upstream f50332d53)
+    let selection_box = |scene: &Scene, els: &[Element]| {
+        let kept: Vec<&Element> = els.iter().filter(|e| !crate::text::is_ellipse_arc_label(e, scene)).collect();
+        get_common_bounding_box(kept, scene)
+    };
+    let bb = selection_box(scene, &selected);
     let original: Vec<Element> = scene.non_deleted_elements().cloned().collect();
     let o = MultiOpts { flip_by_x: dir == FlipDirection::Horizontal, flip_by_y: dir == FlipDirection::Vertical, resize_from_center: true, maintain_aspect_ratio: true, ..Default::default() };
     resize_multiple_elements(ids, HandleType::Nw, scene, &original, &o, m, hooks);
@@ -47,7 +54,7 @@ pub fn flip_elements(ids: &[String], scene: &mut Scene, dir: FlipDirection, ctx:
     bind_or_unbind_binding_elements(&arrows, scene, ctx);
     // arrows bumping against the selection's "wall" move it: center it back
     let latest: Vec<Element> = ids.iter().filter_map(|id| scene.get_element(id).cloned()).collect();
-    let nb = get_common_bounding_box(latest.iter(), &*scene);
+    let nb = selection_box(scene, &latest);
     let (dx, dy) = (bb.mid_x - nb.mid_x, bb.mid_y - nb.mid_y);
     // the others first, then the elbow arrows (as upstream)
     for elbow in [false, true] {

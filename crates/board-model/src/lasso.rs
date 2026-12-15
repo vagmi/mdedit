@@ -54,7 +54,8 @@ pub fn get_lasso_selected_element_ids(q: &LassoQuery) -> Vec<String> {
     let contain_bounds = [lasso_bounds[0] - PRECISION, lasso_bounds[1] - PRECISION, lasso_bounds[2] + PRECISION, lasso_bounds[3] + PRECISION];
     // bound text is never selected on its own, its container covers it
     for e in q.elements.iter().filter(|e| !e.locked && !e.is_bound_to_container()) {
-        let bounds = get_element_bounds(e, q.map, false);
+        // by what it draws (an ellipse's wedge: not its whole box; upstream f50332d53)
+        let bounds = crate::bounds::get_element_visible_bounds(e, q.map);
         let clip = get_frame_clip_bounds(e, bounds, q.map);
         let eb = clip_to_bounds(bounds, clip);
         if !do_bounds_intersect(Some(lasso_bounds), Some(eb)) || intersected.contains(&e.id) || enclosed.contains(&e.id) { continue; }

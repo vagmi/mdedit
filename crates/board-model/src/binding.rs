@@ -1,4 +1,4 @@
-//! Arrow bindings. Port of Excalidraw `element/src/binding.ts` @ 3a317b5,
+//! Arrow bindings. Port of Excalidraw `element/src/binding.ts` @ 0d9da45,
 //! with the binding half of `element/src/utils.ts` (midpoint snapping,
 //! `projectFixedPointOntoDiagonal`) and `LinearElementEditor.movePoints`
 //! (`linearElementEditor.ts`), which binding is the first to need.

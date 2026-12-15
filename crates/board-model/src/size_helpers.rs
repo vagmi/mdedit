@@ -1,4 +1,4 @@
-//! Size helpers. Port of Excalidraw `element/src/sizeHelpers.ts` @ 3a317b5.
+//! Size helpers. Port of Excalidraw `element/src/sizeHelpers.ts` @ 0d9da45.
 //! `isInvisiblySmallElement` and `getNormalizedDimensions` were ported with
 //! the model and live in `utils.rs` (re-exported here). The viewport tests
 //! take the viewport as a plain struct; scene coordinates follow

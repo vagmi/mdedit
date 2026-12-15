@@ -1,5 +1,5 @@
 //! Cardinal directions for binding and elbow routing. Port of Excalidraw
-//! `element/src/heading.ts` @ 3a317b5. Upstream's dev-only invariants on
+//! `element/src/heading.ts` @ 0d9da45. Upstream's dev-only invariants on
 //! diamonds (zero size, point at the center) are left out.
 
 use super::bounds::{Bounds, get_center_for_bounds};

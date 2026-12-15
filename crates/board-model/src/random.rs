@@ -1,5 +1,5 @@
 //! Random ids and seeds. Port of Excalidraw `packages/common/src/random.ts`
-//! @ 3a317b5, with roughjs's `Random` (the Park–Miller generator upstream
+//! @ 0d9da45, with roughjs's `Random` (the Park–Miller generator upstream
 //! seeds with `Date.now()`) and nanoid's alphabet.
 //!
 //! State is per thread. Upstream tests run in a mode where ids are `id0`,

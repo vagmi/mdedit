@@ -1,5 +1,5 @@
 //! Sticky notes. Port of Excalidraw `packages/element/src/stickyNote.ts`
-//! @ 3a317b5: the color and font-size invariants, the label ink and color
+//! @ 0d9da45: the color and font-size invariants, the label ink and color
 //! routing, the paper outline (`getStickyNoteCornerRadius`,
 //! `getStickyNoteRenderPoints`, `getStickyNotePathCommands`: corners jittered
 //! by roughness, one lifted at cartoonist), the creation-date footer, and

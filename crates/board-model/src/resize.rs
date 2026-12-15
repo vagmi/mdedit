@@ -28,10 +28,10 @@ use super::consts::{MIN_FONT_SIZE, SHIFT_LOCKING_ANGLE, STICKY_NOTE_MIN_SIZE};
 use super::handles::HandleType;
 use super::math::{Point, normalize_radians, point_center, point_rotate_rads};
 use super::sticky::{get_sticky_note_min_size, get_sticky_note_resize_intent, update_sticky_note_layout};
-use super::text::{compute_bound_text_position, font_of, get_bound_text_max_width, handle_bind_text_resize};
+use super::text::{compute_bound_text_position, font_of, get_bound_text_angle, get_bound_text_max_width, handle_bind_text_resize, is_ellipse_arc_label};
 use super::text_measure::{Font, Measure, get_approx_min_line_height, get_approx_min_line_width, get_min_text_element_width, measure_text};
 use super::text_wrapping::wrap_text;
-use super::types::{Element, FixedPointBinding, FixedSegment, StartOrEnd};
+use super::types::{Element, FixedPointBinding, FixedSegment, Kind, StartOrEnd};
 use super::utils::ElementsMap;
 use rustc_hash::FxHashSet;
 
@@ -57,6 +57,8 @@ struct Upd {
     points: Option<Vec<Point>>, scale: Option<[f64; 2]>, font_size: Option<f64>,
     start_binding: Option<Option<FixedPointBinding>>, end_binding: Option<Option<FixedPointBinding>>,
     fixed_segments: Option<Option<Vec<FixedSegment>>>,
+    /// An ellipse's arc (upstream f50332d53).
+    arc: Option<Option<crate::ellipse_arc::EllipseArc>>,
 }
 
 /// `scene.mutateElement(element, updates)`: elbow arrows given points are
@@ -83,6 +85,7 @@ fn apply(store: &mut dyn BindingStore, id: &str, u: &Upd, hooks: &dyn BindingHoo
             if let Some(b) = &u.end_binding { l.end_binding = b.clone(); }
         }
         if let (Some(f), Some(el)) = (&u.fixed_segments, e.elbow_mut()) { el.fixed_segments = f.clone(); }
+        if let (Some(a), Kind::Ellipse { arc }) = (u.arc, &mut e.kind) { *arc = a; }
     });
 }
 
@@ -152,7 +155,9 @@ pub fn rotate_single_element(id: &str, store: &mut dyn BindingStore, px: f64, py
         && let (Some(c), Some(t)) = (store.get_element(id).cloned(), store.get_element(&tid).cloned())
     {
         let [x, y] = compute_bound_text_position(&c, &t, &*store);
-        store.update(&tid, &mut |e| (e.angle, e.x, e.y) = (angle, x, y));
+        // (upright outside a wedge, upstream f50332d53)
+        let a = get_bound_text_angle(&c);
+        store.update(&tid, &mut |e| (e.angle, e.x, e.y) = (a, x, y));
     }
 }
 
@@ -234,7 +239,8 @@ pub fn rotate_multiple_elements(original: &dyn ElementsMap, ids: &[String], stor
         let Some(e) = store.get_element(id).cloned() else { continue };
         if let Some(t) = get_bound_text_element(&e, &*store).cloned() && !e.is_arrow() {
             let [x, y] = compute_bound_text_position(&e, &t, &*store);
-            store.update(&t.id, &mut |t| (t.x, t.y, t.angle) = (x, y, angle));
+            let a = get_bound_text_angle(&e);
+            store.update(&t.id, &mut |t| (t.x, t.y, t.angle) = (x, y, a));
         }
     }
 }
@@ -384,6 +390,8 @@ pub fn resize_single_element(mut next_width: f64, mut next_height: f64, id: &str
     }
     if next_width == 0. || next_height == 0. || !nx.is_finite() || !ny.is_finite() { return; }
     let mut u = Upd { x: Some(nx), y: Some(ny), width: Some(next_width.abs()), height: Some(next_height.abs()), points, ..Default::default() };
+    // a wedge is mirrored with its ellipse (upstream f50332d53)
+    if let Some(a) = crate::ellipse_arc::arc_of(orig) { u.arc = Some(crate::ellipse_arc::flip_ellipse_arc(a, next_width < 0., next_height < 0.)); }
     if latest.is_binding_element(true) {
         let (s, e) = bindings(&latest);
         if s.is_some() { unbind_binding_element(id, StartOrEnd::Start, store); }
@@ -397,6 +405,9 @@ pub fn resize_single_element(mut next_width: f64, mut next_height: f64, id: &str
     } else {
         if let (Some(t), Some(f)) = (&bound_text, bound_font) { store.update(&t.id, &mut |e| if let Some(d) = e.text_mut() { d.font_size = f; }); }
         handle_bind_text_resize(store, id, m, Some(handle), o.maintain_aspect_ratio, o.resize_from_center, flip_y < 0.);
+    }
+    if store.get_element(id).is_some_and(crate::ellipse_arc::is_ellipse_arc_element) {
+        crate::binding::flip_bindings_to_element(id, next_width < 0., next_height < 0., store, original);
     }
     update_bound_elements(id, store, &UpdateBoundOpts::default(), hooks);
 }
@@ -436,7 +447,9 @@ pub struct MultiSize { pub original_bounding_box: BoundingBox, pub next_width: f
 /// their positions (which `getCommonBoundingBox` can't find through the
 /// snapshot).
 fn originals_with_labels(ids: &[String], original: &dyn ElementsMap, map: &dyn ElementsMap) -> Vec<Element> {
-    let origs: Vec<Element> = ids.iter().filter_map(|id| original.get_element(id).cloned()).collect();
+    // a wedge's label is outside its ellipse: the box is the ellipse's
+    // (upstream f50332d53)
+    let origs: Vec<Element> = ids.iter().filter_map(|id| original.get_element(id).cloned()).filter(|o| !is_ellipse_arc_label(o, original)).collect();
     let mut labels = vec![];
     for o in origs.iter().filter(|o| o.is_linear()) {
         let Some(t) = o.bound_text_id().and_then(|id| original.get_element(id)).filter(|t| t.is_bound_to_container()) else { continue };
@@ -553,6 +566,8 @@ pub fn resize_multiple_elements(ids: &[String], handle: HandleType, store: &mut 
             }
         }
         u.points = points;
+        // also when not flipped: dragging back across undoes an earlier flip
+        if let Some(a) = crate::ellipse_arc::arc_of(orig) { u.arc = Some(crate::ellipse_arc::flip_ellipse_arc(a, o.flip_by_x, o.flip_by_y)); }
         if let Some(i) = orig.image() { u.scale = Some([i.scale[0] * fx, i.scale[1] * fy]); }
         if orig.is_text() {
             let Some(f) = measure_font_size_from_width(orig, &*store, w) else { return };
@@ -579,6 +594,8 @@ pub fn resize_multiple_elements(ids: &[String], handle: HandleType, store: &mut 
             // the content correction runs before the (single) arrow pass
             let intent = get_sticky_note_resize_intent(&e, original, handle, keep, o.resize_from_center, o.flip_by_x || o.flip_by_y);
             update_sticky_note_layout(store, id, None, &intent, m);
+        } else if crate::ellipse_arc::is_ellipse_arc_element(&e) {
+            crate::binding::flip_bindings_to_element(id, o.flip_by_x, o.flip_by_y, store, original);
         }
         update_bound_elements(id, store, &UpdateBoundOpts { simultaneously_updated: Some(&resized), ..Default::default() }, hooks);
         if e.is_binding_element(true) {
@@ -589,9 +606,10 @@ pub fn resize_multiple_elements(ids: &[String], handle: HandleType, store: &mut 
         let Some(e) = store.get_element(id).cloned() else { continue };
         if let (Some(t), Some(f)) = (get_bound_text_element(&e, &*store).map(|t| t.id.clone()), *bound_font) && !e.is_sticky_note() {
             let linear = e.is_linear();
+            let a = get_bound_text_angle(&e);
             store.update(&t, &mut |t| {
                 if let Some(d) = t.text_mut() { d.font_size = f; }
-                if !linear && let Some(a) = u.angle { t.angle = a; }
+                if !linear { t.angle = a; }
             });
             handle_bind_text_resize(store, id, m, Some(handle), true, o.resize_from_center, o.flip_by_y);
         }

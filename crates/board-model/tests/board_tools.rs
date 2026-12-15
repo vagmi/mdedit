@@ -276,6 +276,29 @@ mod board {
     // eraser (own tests)
     // ---------------------------------------------------------------------------
 
+    /// collision.test.tsx (upstream 02fbf77de): "erases an arrow when swiping
+    /// across its label with stale stored coordinates".
+    #[test]
+    fn eraser_erases_an_arrow_across_its_label_with_stale_coordinates() {
+        setup();
+        // stale stored coordinates, as after the arrow moved or rerouted
+        let label = new_text_element(TextOpts { text: "label".into(), container_id: Some("arrow".into()), ..Default::default() },
+            ElementOpts { id: Some("label".into()), width: 100., height: 60., ..Default::default() }, M);
+        let mut label = label;
+        (label.x, label.y, label.width, label.height) = (0., 0., 100., 60.);
+        let mut arrow = new_arrow_element(ElementOpts { id: Some("arrow".into()), x: 200., y: 200., width: 200., ..Default::default() },
+            vec![[0., 0.], [200., 0.]], None, Some(Arrowhead::Arrow), false, None);
+        arrow.bound_elements = Some(vec![BoundElement { id: "label".into(), kind: BoundType::Text }]);
+        let els = vec![arrow, label];
+        // the label sits at x in [250, 350], y in [170, 230]: swiping across
+        // its lower half (y = 220), well off the arrow's stroke (y = 200)
+        let mut t = EraserTrail::default();
+        t.start_path(240., 220.);
+        let erased = t.add_point_to_path(360., 220., false, &els, &els, 1.);
+        t.end_path();
+        assert!(erased.contains(&"label".to_string()) && erased.contains(&"arrow".to_string()), "{erased:?}");
+    }
+
     #[test]
     fn eraser_hits_stroke_not_transparent_inside() {
         setup();

@@ -1,7 +1,7 @@
 //! CSS colors as Excalidraw stores them. Upstream hands color strings to the
 //! canvas / SVG as they are (and reads them with tinycolor2 in
 //! `common/src/colors.ts`); the display list needs numbers, so this parses
-//! what a browser accepts for element colors @ 3a317b5: `#rgb`, `#rgba`,
+//! what a browser accepts for element colors @ 0d9da45: `#rgb`, `#rgba`,
 //! `#rrggbb`, `#rrggbbaa`, `rgb()` / `rgba()` (commas or spaces, `/` alpha,
 //! percentages), `hsl()` / `hsla()`, the CSS named colors and `transparent`.
 

@@ -1,5 +1,5 @@
 //! Hit testing. Port of Excalidraw `element/src/collision.ts` and
-//! `element/src/distance.ts` @ 3a317b5. Upstream memoizes the last
+//! `element/src/distance.ts` @ 0d9da45. Upstream memoizes the last
 //! `hitElementItself` call; that is an optimization of its event loop and
 //! is left to the caller. `maxBindingDistance_simple` and `BASE_BINDING_GAP`
 //! come from `binding.ts` for the binding hit tests.
@@ -45,8 +45,8 @@ pub fn hit_element_itself(a: &HitTestArgs) -> bool {
     let bounds = get_element_bounds(e, a.map, true);
     let tolerance = if e.is_freedraw() { t + get_freedraw_max_stroke_radius(e) } else { t };
     if !is_point_in_rotated_bounds(p, bounds, e.angle, tolerance) && !hit_frame_name { return false; }
-    let accurate = if e.is_text() { get_text_element_with_accurate_position(e, a.map) } else { None };
-    let e = accurate.as_ref().unwrap_or(e);
+    // (an arrow label's stored position can be stale: the line crossings and
+    // distances below derive it, upstream 02fbf77de)
     let hit = if a.override_should_test_inside || should_test_inside(e) {
         is_point_in_element(p, e, a.map) || is_point_on_element_outline(p, e, a.map, t)
     } else { is_point_on_element_outline(p, e, a.map, t) };
@@ -66,14 +66,14 @@ pub fn hit_element_bounding_box(p: Point, e: &Element, map: &dyn ElementsMap, to
 /// `hitElementBoundingBoxOnly`: inside the box but not on the element nor
 /// its label.
 pub fn hit_element_bounding_box_only(a: &HitTestArgs) -> bool {
-    !hit_element_itself(a) && !hit_element_bound_text(a.point, a.element, a.map) && hit_element_bounding_box(a.point, a.element, a.map, 0.)
+    !hit_element_itself(a) && !hit_element_bound_text(a.point, a.element, a.map, a.threshold) && hit_element_bounding_box(a.point, a.element, a.map, 0.)
 }
 
-/// `hitElementBoundText`.
-pub fn hit_element_bound_text(p: Point, e: &Element, map: &dyn ElementsMap) -> bool {
+/// `hitElementBoundText`: the label is hit, as an element is, within
+/// `threshold` (upstream 02fbf77de).
+pub fn hit_element_bound_text(p: Point, e: &Element, map: &dyn ElementsMap, threshold: f64) -> bool {
     let Some(t) = get_bound_text_element(e, map) else { return false };
-    let accurate = get_text_element_with_accurate_position(t, map);
-    is_point_in_element(p, accurate.as_ref().unwrap_or(t), map)
+    hit_element_itself(&HitTestArgs::new(p, t, threshold, map))
 }
 
 fn is_point_clipped_by_enclosing_frame(e: &Element, p: Point, map: &dyn ElementsMap) -> bool {
@@ -208,6 +208,9 @@ pub fn intersect_element_with_line_segment(e: &Element, map: &dyn ElementsMap, l
     match e.ty() {
         ElementType::Diamond | ElementType::Rectangle | ElementType::StickyNote | ElementType::Image | ElementType::Text | ElementType::Iframe
         | ElementType::Embeddable | ElementType::Frame | ElementType::Selection | ElementType::MagicFrame => {
+            // a text where it's drawn (an arrow label's stored position can be stale)
+            let accurate = if e.is_text() { get_text_element_with_accurate_position(e, map) } else { None };
+            let e = accurate.as_ref().unwrap_or(e);
             let c = element_center_point(e, map, 0., 0.);
             let r = [point_rotate_rads(line[0], c, -e.angle), point_rotate_rads(line[1], c, -e.angle)];
             let (sides, corners) = if e.ty() == ElementType::Diamond { deconstruct_diamond_element(e, offset) } else { deconstruct_rectanguloid_element(e, offset) };
@@ -339,6 +342,8 @@ pub fn distance_to_element(e: &Element, map: &dyn ElementsMap, p: Point) -> f64 
     match e.ty() {
         ElementType::Diamond | ElementType::Selection | ElementType::Rectangle | ElementType::StickyNote | ElementType::Image | ElementType::Text
         | ElementType::Iframe | ElementType::Embeddable | ElementType::Frame | ElementType::MagicFrame => {
+            let accurate = if e.is_text() { get_text_element_with_accurate_position(e, map) } else { None };
+            let e = accurate.as_ref().unwrap_or(e);
             let c = element_center_point(e, map, 0., 0.);
             let r = point_rotate_rads(p, c, -e.angle);
             let (sides, corners) = if e.ty() == ElementType::Diamond { deconstruct_diamond_element(e, 0.) } else { deconstruct_rectanguloid_element(e, 0.) };

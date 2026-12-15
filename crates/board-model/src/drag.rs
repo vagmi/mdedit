@@ -1,5 +1,5 @@
 //! Dragging elements and sizing new ones. Port of Excalidraw
-//! `packages/element/src/dragElements.ts` @ 3a317b5.
+//! `packages/element/src/dragElements.ts` @ 0d9da45.
 //!
 //! Differences from upstream:
 //! - the snap offset is computed by the caller (the snapping module) and

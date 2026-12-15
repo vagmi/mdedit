@@ -1,5 +1,5 @@
 //! Duplication. Port of Excalidraw `packages/element/src/duplicate.ts`
-//! @ 3a317b5: `duplicateElement` (new id, timestamps, remapped groups below
+//! @ 0d9da45: `duplicateElement` (new id, timestamps, remapped groups below
 //! the edited one) and `duplicateElements` (whole groups, frames with their
 //! children, containers with their bound text, inserted after their
 //! originals; bindings and frame membership pointed at the duplicates).

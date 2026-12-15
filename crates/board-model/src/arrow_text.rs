@@ -1,6 +1,6 @@
 //! Text bound to an arrow endpoint: a text element that reads as a label for
 //! the tip of an arrow, placed and anchored so the arrow never moves. Port of
-//! Excalidraw `element/src/arrowEndpointText.ts` @ 3a317b5. The hover and
+//! Excalidraw `element/src/arrowEndpointText.ts` @ 0d9da45. The hover and
 //! creation gestures (`App.arrowText.ts`) belong to the app's text tool.
 
 use super::binding::{get_binding_gap, normalize_fixed_point};

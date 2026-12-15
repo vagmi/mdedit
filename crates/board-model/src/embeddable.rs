@@ -2,7 +2,7 @@
 //! the allowed hosts, `createPlaceholderEmbeddableLabel`), `App.tsx`'s
 //! `insertEmbeddableElement`, the pure-URL paste of `App.clipboard.ts` and
 //! the embeddable branch of `components/hyperlink/Hyperlink.tsx`'s
-//! `handleSubmit` @ 3a317b5 (`normalizeLink` is `utils::normalize_link`).
+//! `handleSubmit` @ 0d9da45 (`normalizeLink` is `utils::normalize_link`).
 //!
 //! Quiet doesn't load web pages on the board (the user's decision): an
 //! embed whose link passes `embeddable_url_validator` (upstream's

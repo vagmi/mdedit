@@ -98,7 +98,15 @@ pub fn get_bound_text_max_width(container: &Element, text: Option<&Element>) -> 
             let min = text.and_then(|t| t.text()).map_or(DEFAULT_FONT_SIZE, |t| t.font_size) * ARROW_LABEL_FONT_SIZE_TO_MIN_WIDTH_RATIO;
             (ARROW_LABEL_WIDTH_FRACTION * w).max(min)
         }
-        ElementType::Ellipse => js_round(w / 2. * SQRT_2) - BOUND_TEXT_PADDING * 2.,
+        ElementType::Ellipse => {
+            let inscribed = js_round(w / 2. * SQRT_2) - BOUND_TEXT_PADDING * 2.;
+            // a wedge's label is outside the ellipse, so a small pie doesn't
+            // break its labels' words (an arrow label's floor; upstream f50332d53)
+            if crate::ellipse_arc::is_ellipse_arc_element(container) {
+                return inscribed.max(text.and_then(|t| t.text()).map_or(DEFAULT_FONT_SIZE, |t| t.font_size) * ARROW_LABEL_FONT_SIZE_TO_MIN_WIDTH_RATIO);
+            }
+            inscribed
+        }
         ElementType::Diamond => js_round(w / 2.) - BOUND_TEXT_PADDING * 2.,
         ElementType::StickyNote => w - STICKY_NOTE_PADDING * 2.,
         _ => w - BOUND_TEXT_PADDING * 2.,
@@ -107,6 +115,8 @@ pub fn get_bound_text_max_width(container: &Element, text: Option<&Element>) -> 
 
 /// `getBoundTextMaxHeight`.
 pub fn get_bound_text_max_height(container: &Element, text: &Element) -> f64 {
+    // a wedge's label is outside the ellipse (`container_grows_with_bound_text`)
+    if crate::ellipse_arc::is_ellipse_arc_element(container) { return text.height; }
     let h = container.height;
     match container.ty() {
         // the label body ends above the creation-date footer
@@ -142,7 +152,83 @@ pub fn get_container_center(container: &Element, map: &dyn ElementsMap) -> Point
 
 /// `getTextElementAngle`.
 pub fn get_text_element_angle(text: &Element, container: Option<&Element>) -> f64 {
-    match container { Some(c) if c.is_arrow() => 0., Some(c) => c.angle, None => text.angle }
+    container.map_or(text.angle, get_bound_text_angle)
+}
+
+/// The space between a wedge's ellipse and its label.
+const ELLIPSE_ARC_LABEL_GAP: f64 = 8.;
+/// How far from straight up or down a wedge's centre line is for its label
+/// to be all to the side of it (11.25°).
+const ELLIPSE_ARC_LABEL_SIDE_ANGLE: f64 = std::f64::consts::PI / 16.;
+
+/// `isEllipseArcLabel`: the label of an ellipse's wedge, which is outside the
+/// ellipse: not part of what a selection of the wedge is flipped or resized
+/// as (the ellipse's box, for the wedge to stay on its pie).
+pub fn is_ellipse_arc_label(e: &Element, map: &dyn ElementsMap) -> bool {
+    e.container_id().and_then(|id| map.get_element(id)).is_some_and(crate::ellipse_arc::is_ellipse_arc_element)
+}
+
+/// `containerGrowsWithBoundText`: the container is at least as large as its
+/// label needs; not when the label is outside it (an arrow's, a wedge's).
+pub fn container_grows_with_bound_text(c: &Element) -> bool { !c.is_arrow() && !crate::ellipse_arc::is_ellipse_arc_element(c) }
+
+/// `getBoundTextAngle`: the angle a container's label is drawn at: the
+/// container's, unless the label is outside it. An arrow's and a wedge's
+/// stay upright (turning a wedge's ellipse is no different from moving its
+/// arc's start).
+pub fn get_bound_text_angle(c: &Element) -> f64 { if container_grows_with_bound_text(c) { c.angle } else { 0. } }
+
+/// `updateBoundTextAngle`: the label in line with its container's angle
+/// after that changed (a wedge's moved around with the arc's middle).
+pub fn update_bound_text_angle(scene: &mut dyn BindingStore, container_id: &str, text_id: &str) {
+    let (Some(c), Some(t)) = (scene.get_element(container_id).cloned(), scene.get_element(text_id).cloned()) else { return };
+    let pos = crate::ellipse_arc::is_ellipse_arc_element(&c).then(|| compute_ellipse_arc_label_position(&c, &t));
+    mutate_in(scene, text_id, |e| {
+        e.angle = get_bound_text_angle(&c);
+        if let Some([x, y]) = pos { (e.x, e.y) = (x, y); }
+    });
+}
+
+/// `computeEllipseArcLabelPosition`: a wedge's label sits outside its ellipse,
+/// as a pie chart's do (the wedge narrows to a point at the centre, where a
+/// centred label would sit): on the wedge's centre line, to the side of it,
+/// with the middle of its closer side on the line, as far out as it takes to
+/// clear the ellipse; centred on the line above and below the ellipse, which
+/// it slides to as the line nears the vertical.
+fn compute_ellipse_arc_label_position(c: &Element, t: &Element) -> Point {
+    let Some(arc) = crate::ellipse_arc::arc_of(c) else { return [t.x, t.y] };
+    let (w, h) = (t.width, t.height);
+    let middle = arc.start + arc.sweep / 2.;
+    let (rx, ry) = (c.width / 2., c.height / 2.);
+    let origin = [0., 0.];
+    // the direction of the centre line, as the ellipse is turned
+    let v = if rx != 0. || ry != 0. { [rx * middle.cos(), ry * middle.sin()] } else { [middle.cos(), middle.sin()] };
+    let [lx, ly] = point_rotate_rads(v, origin, c.angle);
+    let len = lx.hypot(ly);
+    let (dx, dy) = (lx / len, ly / len);
+    // the label's centre off the line's point: half its width to the side,
+    // less so near the vertical
+    let from_vertical = dx.abs().atan2(dy.abs());
+    let sign = if dx > 0. { 1. } else if dx < 0. { -1. } else { 0. };
+    let offset_x = sign * w / 2. * (from_vertical / ELLIPSE_ARC_LABEL_SIDE_ANGLE).min(1.);
+    // whether the label overlaps the ellipse (or is nearer than the gap) that
+    // far along the line, where that padded ellipse is the unit circle
+    let overlaps = |d: f64| {
+        let corners: Vec<Point> = [[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]].iter().map(|[hz, vt]| {
+            let [x, y] = point_rotate_rads([dx * d + offset_x + hz * w / 2., dy * d + vt * h / 2.], origin, -c.angle);
+            [x / (rx + ELLIPSE_ARC_LABEL_GAP), y / (ry + ELLIPSE_ARC_LABEL_GAP)]
+        }).collect();
+        crate::math::polygon_includes_point(origin, &crate::math::polygon_from_points(&corners))
+            || (0..4).any(|i| crate::math::distance_to_line_segment(origin, [corners[i], corners[(i + 1) % 4]]) < 1.)
+    };
+    // the label holds the centre at the line's start and leaves the ellipse
+    // once along it, both being convex
+    let (mut overlapping, mut clear) = (0., rx + ry + ELLIPSE_ARC_LABEL_GAP + w + h);
+    for _ in 0..32 {
+        let d = (overlapping + clear) / 2.;
+        if overlaps(d) { overlapping = d; } else { clear = d; }
+    }
+    [c.x + rx + dx * clear + offset_x - w / 2., c.y + ry + dy * clear - h / 2.]
 }
 
 /// `getBoundTextElementPosition`: arrow labels only.
@@ -154,6 +240,7 @@ pub fn get_arrow_bound_text_element_position(container: &Element, text: &Element
 /// alignment in its container (arrows: on the path).
 pub fn compute_bound_text_position(container: &Element, text: &Element, map: &dyn ElementsMap) -> Point {
     if container.is_arrow() { return get_bound_text_element_position(container, text, map); }
+    if crate::ellipse_arc::is_ellipse_arc_element(container) { return compute_ellipse_arc_label_position(container, text); }
     let [cx, cy] = get_container_coords(container);
     let max_h = get_bound_text_max_height(container, text);
     let max_w = get_bound_text_max_width(container, Some(text));
@@ -193,7 +280,7 @@ pub fn redraw_text_bounding_box(scene: &mut dyn BindingStore, text: &Element, co
     }
     debug_assert!(container.as_ref().is_none_or(|c| !c.is_arrow()) || text.angle == 0., "text element angle must be 0 if bound to arrow container");
     let font = font_of(text);
-    let angle = match &container { Some(c) if c.is_arrow() => 0., Some(c) => c.angle, None => text.angle };
+    let angle = container.as_ref().map_or(text.angle, get_bound_text_angle);
     let mut s = td.text.clone();
     if container.is_some() || !td.auto_resize {
         let max_width = container.as_ref().map_or(text.width, |c| get_bound_text_max_width(c, Some(text)));
@@ -206,12 +293,12 @@ pub fn redraw_text_bounding_box(scene: &mut dyn BindingStore, text: &Element, co
     if let Some(c) = container {
         let max_h = get_bound_text_max_height(&c, text);
         let max_w = get_bound_text_max_width(&c, Some(text));
-        if !c.is_arrow() && metrics.height > max_h {
+        if container_grows_with_bound_text(&c) && metrics.height > max_h {
             let h = compute_container_dimension_for_bound_text(metrics.height, c.ty());
             mutate_in(scene, &c.id, |e| e.height = h);
             update_original_container_cache(&c.id, h);
         }
-        if metrics.width > max_w {
+        if !crate::ellipse_arc::is_ellipse_arc_element(&c) && metrics.width > max_w {
             let w = compute_container_dimension_for_bound_text(metrics.width, c.ty());
             mutate_in(scene, &c.id, |e| e.width = w);
         }
@@ -254,7 +341,7 @@ pub fn handle_bind_text_resize(scene: &mut dyn BindingStore, container_id: &str,
         (next_h, next_w) = (metrics.height, metrics.width);
     }
     // grow the container back for the label (an arrow's points decide its size)
-    if !container.is_arrow() && next_h > max_h {
+    if container_grows_with_bound_text(&container) && next_h > max_h {
         let h = compute_container_dimension_for_bound_text(next_h, container.ty());
         // crossing the opposite edge swaps the anchor for text-driven growth
         let from_top = matches!(handle, Some(HandleType::N | HandleType::Ne | HandleType::Nw)) != flip_by_y;

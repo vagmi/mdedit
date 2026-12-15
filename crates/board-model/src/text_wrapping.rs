@@ -1,5 +1,5 @@
 //! Soft wrapping. Port of Excalidraw `packages/element/src/textWrapping.ts`
-//! @ 3a317b5: `parseTokens` splits a hard line at break opportunities,
+//! @ 0d9da45: `parseTokens` splits a hard line at break opportunities,
 //! `getWrappedTextLines` reflows each hard line, `wrapLine` / `wrapWord`
 //! assemble tokens, `trimLine` / `trimLineEndAtSoftBreak` drop trailing
 //! whitespace as browsers do.

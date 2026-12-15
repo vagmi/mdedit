@@ -451,7 +451,8 @@ impl LinearElementEditor {
         let bound_text = get_bound_text_element(&element, scene).cloned();
         // the midpoint knob keeps precedence over the label on top of it
         let grab = match &bound_text {
-            Some(t) if !is_handle && segment_midpoint.is_none() && element.is_arrow() && label_grabbable => {
+            // (not with Alt: an Alt-drag from the label duplicates, upstream 02fbf77de)
+            Some(t) if !mods.alt && !is_handle && segment_midpoint.is_none() && element.is_arrow() && label_grabbable => {
                 let [tx, ty] = get_bound_text_element_position(&element, t, scene);
                 Some([pointer[0] - (tx + t.width / 2.), pointer[1] - (ty + t.height / 2.)])
             }

@@ -21,9 +21,10 @@
     "build": "node lib/build.mjs",
     "gen:rough": "node gen/rough.mjs sloppy ../../crates/board-model/tests/fixtures/oracle/rough.json",
     "gen:format": "node gen/format.mjs ../../crates/board-model/tests/fixtures/corpus ../../crates/board-model/tests/fixtures/oracle/format",
-    "gen": "npm run build && npm run gen:rough && npm run gen:format && npm run gen:reconcile && npm run gen:obsidian",
+    "gen": "npm run build && npm run gen:rough && npm run gen:format && npm run gen:reconcile && npm run gen:obsidian && npm run gen:wedge-labels",
     "gen:reconcile": "node gen/reconcile.mjs ../../crates/board-model/tests/fixtures/oracle/reconcile.json",
     "gen:obsidian": "node gen/obsidian.mjs ../../crates/board-model/tests/fixtures/obsidian ../../crates/board-model/tests/fixtures/oracle",
-    "gen:scenarios": "node gen/scenarios.mjs ../../crates/board-model/tests/fixtures/oracle/scenarios"
+    "gen:scenarios": "node gen/scenarios.mjs ../../crates/board-model/tests/fixtures/oracle/scenarios",
+    "gen:wedge-labels": "node gen/wedge-labels.mjs ../../crates/board-model/tests/fixtures/oracle/wedge-labels.json"
   }
 }

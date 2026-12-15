@@ -1,4 +1,4 @@
-//! Element bounds. Port of Excalidraw `element/src/bounds.ts` @ 3a317b5,
+//! Element bounds. Port of Excalidraw `element/src/bounds.ts` @ 0d9da45,
 //! with the pieces it leans on: the geometry half of
 //! `linearElementEditor.ts` (absolute coords of lines, label positions, path
 //! metrics), the text/container lookups of `textElement.ts`, the frame
