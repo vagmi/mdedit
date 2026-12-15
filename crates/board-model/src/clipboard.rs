@@ -24,14 +24,14 @@ use super::image::{is_supported_image_file_type, mime};
 use super::json::{element_to_json, file_to_json};
 use super::math::Point;
 use super::mutate::{mutate_element, new_element_with};
-use super::new_element::{ElementOpts, TextOpts, new_text_element};
+use super::new_element::{ElementOpts, TextOpts, get_text_anchor_ratios, new_text_element};
 use super::restore::{LoadError, RestoreOpts, SceneData, load_from_blob, restore_elements};
 use super::scene::Scene;
 use super::selection::{SelectedOpts, SelectionState, exclude_elements_in_frames_from_selection, get_selected_elements, get_selection_state_for_elements};
 use super::text::redraw_text_bounding_box;
 use super::text_measure::{Font, Measure, get_line_height, get_line_height_in_px, measure_text, normalize_text};
 use super::text_wrapping::wrap_text;
-use super::types::{Element, FileData, TextAlign, VerticalAlign};
+use super::types::{Element, FileData, VerticalAlign};
 use super::utils::{ElementsMap, array_to_map, get_grid_point};
 use html5ever::tendril::TendrilSink;
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
@@ -295,44 +295,119 @@ pub fn add_missing_files(store: &mut BTreeMap<String, FileData>, files: &BTreeMa
 // pasting text
 // ---------------------------------------------------------------------------
 
-/// `addTextFromPaste`'s elements: one text element per non-empty line
-/// (the whole text when `is_plain_paste`), centered on the point and
-/// stacked 10px apart (a blank line leaves a line's space), wrapped past
-/// `max_text_width` (`getMaxTextWidth`). `frame_at`: the top-layer frame at
-/// a point.
-pub fn text_elements_from_paste(text: &str, is_plain_paste: bool, at: Point, app: &AppState, max_text_width: f64, m: &dyn Measure,
-    frame_at: &dyn Fn(Point) -> Option<String>) -> Vec<Element> {
-    const LINE_GAP: f64 = 10.;
+/// What `addTextFromPaste` pastes: the text's `elements` (one, or its lines
+/// as `layout_text_lines` makes them), and `single`, the text as one
+/// element as laid out, which the toast offers to have instead of the lines.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PastedText { pub elements: Vec<Element>, pub single: Option<Element> }
+
+/// `addTextFromPaste`'s elements (upstream eaa7fa32a, b55c9ee92): the text as
+/// one element centered at the point, wrapped past `max_text_width`
+/// (`getMaxTextWidth`), in the current item's style and alignment, or, with
+/// `as_lines` (`!isPlainPaste && !isPhone && appState.splitOnPaste`), its
+/// lines as elements of their own, centered at the point as they take
+/// themselves. `frame_at`: the top-layer frame at a point. Not here (the
+/// editor's): bringing a wrapped text into view, the stats panel's offsets,
+/// the toast.
+pub fn text_elements_from_paste(text: &str, as_lines: bool, at: Point, app: &AppState, max_text_width: f64, m: &dyn Measure,
+    frame_at: &dyn Fn(Point) -> Option<String>) -> PastedText {
+    let original = normalize_text(text).trim().to_string();
+    if original.is_empty() { return PastedText { elements: vec![], single: None }; }
     let font = Font::new(app.current_item_font_size, app.current_item_font_family);
     let line_height = get_line_height(font.family);
-    let lines: Vec<&str> = if is_plain_paste { vec![text] } else { text.split('\n').collect() };
-    let mut y = at[1];
+    let wraps = measure_text(m, &original, font, line_height).width > max_text_width;
+    let wrapped = if wraps { wrap_text(m, &original, font, max_text_width) } else { original.clone() };
+    let metrics = measure_text(m, &wrapped, font, line_height);
+    // a text's placed at its anchor: its left edge, center or right edge, as it's aligned
+    let (rx, _) = get_text_anchor_ratios(app.current_item_text_align, VerticalAlign::Top);
+    let element = new_text_element(TextOpts {
+        text: wrapped, original_text: Some(original), font_size: Some(font.size), font_family: Some(font.family), line_height: Some(line_height),
+        text_align: Some(app.current_item_text_align), vertical_align: Some(VerticalAlign::Top), auto_resize: Some(!wraps), ..Default::default()
+    }, ElementOpts {
+        x: at[0] + metrics.width * (rx - 0.5), y: at[1] - metrics.height / 2.,
+        stroke_color: app.current_item_stroke_color.clone(), background_color: app.current_item_background_color.clone(),
+        fill_style: app.current_item_fill_style, stroke_width: app.current_item_stroke_width(false), stroke_style: app.current_item_stroke_style,
+        roundness: None, roughness: app.current_item_roughness, opacity: app.current_item_opacity, locked: false,
+        frame_id: frame_at(at), ..Default::default()
+    }, m);
+    let single = Some(element.clone());
+    let lines = if as_lines { layout_text_lines(&element, m, frame_at) } else { None };
+    let Some(lines) = lines else { return PastedText { elements: vec![element], single } };
+    // the lines are centered at the point as what they take themselves: less
+    // than the text does, with blank lines between them (laid out again, as
+    // upstream does, which takes new ids from the random stream)
+    let [x1, y1, x2, y2] = get_common_bounds(lines.iter(), &lines);
+    let moved = new_element_with(&element, |e| { e.x += at[0] - (x1 + x2) / 2.; e.y += at[1] - (y1 + y2) / 2.; }, false);
+    let elements = layout_text_lines(&moved, m, frame_at).unwrap_or(lines);
+    PastedText { elements, single }
+}
+
+/// `getTextLines`: a text's lines (blank ones dropped), each as it's wrapped
+/// in the text: (original line, its rows). The rows a line takes are told by
+/// what's in them, as wrapping drops nothing but whitespace.
+pub fn get_text_lines(e: &Element) -> Vec<(String, String)> {
+    use unicode_normalization::UnicodeNormalization;
+    let Some(t) = e.text() else { return vec![] };
+    // normalized, as text is for wrapping; counted as JavaScript counts (UTF-16)
+    let len = |s: &str| s.chars().filter(|c| !c.is_whitespace()).nfc().map(char::len_utf16).sum::<usize>();
+    let rows: Vec<&str> = t.text.split('\n').collect();
+    let mut ri = 0;
     let mut out = vec![];
-    for (i, line) in lines.iter().enumerate() {
-        let original = normalize_text(line).trim().to_string();
-        if original.is_empty() {
-            // a paragraph, but no more than one empty line
-            if i > 0 && !lines[i - 1].trim().is_empty() { y += get_line_height_in_px(font.size, line_height) + LINE_GAP; }
-            continue;
+    for line in t.original_text.split('\n') {
+        let length = len(line);
+        let mut text = rows.get(ri).copied().unwrap_or("").to_string();
+        ri += 1;
+        while ri < rows.len() && len(&text) < length {
+            text.push('\n');
+            text.push_str(rows[ri]);
+            ri += 1;
         }
-        let mut metrics = measure_text(m, &original, font, line_height);
-        let unwrapped = metrics.width > max_text_width;
-        let text = if unwrapped { wrap_text(m, &original, font, max_text_width) } else { original.clone() };
-        if unwrapped { metrics = measure_text(m, &text, font, line_height); }
-        let e = new_text_element(TextOpts {
-            text, original_text: Some(original), font_size: Some(font.size), font_family: Some(font.family), line_height: Some(line_height),
-            text_align: Some(TextAlign::Left), vertical_align: Some(VerticalAlign::Top), auto_resize: Some(!unwrapped), ..Default::default()
-        }, ElementOpts {
-            x: at[0] - metrics.width / 2., y: y - metrics.height / 2.,
-            stroke_color: app.current_item_stroke_color.clone(), background_color: app.current_item_background_color.clone(),
-            fill_style: app.current_item_fill_style, stroke_width: app.current_item_stroke_width(false), stroke_style: app.current_item_stroke_style,
-            roundness: None, roughness: app.current_item_roughness, opacity: app.current_item_opacity, locked: false,
-            frame_id: frame_at([at[0], y]), ..Default::default()
-        }, m);
-        y += e.height + LINE_GAP;
-        out.push(e);
+        if length > 0 { out.push((line.trim_end().to_string(), text.trim_end().to_string())); }
     }
     out
+}
+
+/// `layoutTextLines`: a text's lines as elements of their own, laid out as in
+/// it: each where it was across, indented and wrapped as it was, stacked
+/// top to bottom from its top, half a line height apart, each in the frame
+/// at its center. None for a text of one line.
+pub fn layout_text_lines(e: &Element, m: &dyn Measure, frame_at: &dyn Fn(Point) -> Option<String>) -> Option<Vec<Element>> {
+    let t = e.text()?;
+    let lines = get_text_lines(e);
+    if lines.len() < 2 { return None; }
+    let font = Font::new(t.font_size, t.font_family);
+    let line_gap = get_line_height_in_px(t.font_size, t.line_height) / 2.;
+    let (rx, ry) = get_text_anchor_ratios(t.text_align, t.vertical_align);
+    let anchor_x = e.x + e.width * rx;
+    let mut y = e.y;
+    let mut out = vec![];
+    for (original_text, text) in lines {
+        let metrics = measure_text(m, &text, font, t.line_height);
+        let frame_id = frame_at([anchor_x + metrics.width * (0.5 - rx), y + metrics.height / 2.]);
+        out.push(new_text_element(TextOpts {
+            auto_resize: Some(!text.contains('\n')), text, original_text: Some(original_text), font_size: Some(t.font_size), font_family: Some(t.font_family),
+            text_align: Some(t.text_align), vertical_align: Some(t.vertical_align), line_height: Some(t.line_height), ..Default::default()
+        }, ElementOpts {
+            x: anchor_x, y: y + metrics.height * ry,
+            stroke_color: e.stroke_color.clone(), background_color: e.background_color.clone(), fill_style: e.fill_style, stroke_width: e.stroke_width,
+            stroke_style: e.stroke_style, roughness: e.roughness, roundness: e.roundness, opacity: e.opacity, group_ids: e.group_ids.clone(),
+            frame_id, locked: e.locked, ..Default::default()
+        }, m));
+        y += metrics.height + line_gap;
+    }
+    Some(out)
+}
+
+/// `replaceTextLines`' element: the text as one (`single`, as laid out when
+/// pasted) where its `lines` are now: at the first one's top, as aligned, in
+/// the frame at its center. (Replacing them in the scene is the editor's.)
+pub fn single_text_in_place_of_lines(lines: &[&Element], single: &Element, frame_at: &dyn Fn(Point) -> Option<String>) -> Option<Element> {
+    let first = lines.first()?;
+    let t = first.text()?;
+    let (rx, _) = get_text_anchor_ratios(t.text_align, t.vertical_align);
+    let x = first.x + (first.width - single.width) * rx;
+    let frame_id = frame_at([x + single.width / 2., first.y + single.height / 2.]);
+    Some(new_element_with(single, |e| { e.x = x; e.y = first.y; e.frame_id = frame_id; }, false))
 }
 
 // ---------------------------------------------------------------------------

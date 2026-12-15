@@ -1194,19 +1194,61 @@ mod board {
         assert_eq!(c.selected, "q");
     }
 
+    /// flowchart.test.tsx (upstream c0a0ca348): "weighs how near a node is
+    /// against how far off to the side it is".
     #[test]
-    fn navigation_prefers_in_line_then_linked_then_cone_then_any_ahead() {
+    fn navigation_weighs_nearness_against_how_far_off_to_the_side() {
         let mut c = Chart::new(root());
-        let mut nav = |els: Vec<Element>, from: &str, d: LinkDirection| { c.s = Scene::new(els); c.selected = from.into(); c.navigate(&[d]); c.selected.clone() };
-        assert_eq!(nav(vec![node("s", 450., 170.), node("a", 0., 170.), node("b", 150., 530.), node("c", 750., 170.),
-            link("1", "s", "c", true), link("2", "c", "a", true), link("3", "s", "b", true)], "s", Left), "a");
-        assert_eq!(nav(vec![node("d", 300., 80.), node("a", 300., 260.), node("b", 580., 520.), node("s", 0., 620.),
-            link("1", "d", "a", false), link("2", "d", "b", false), link("3", "a", "s", false)], "s", Right), "a");
-        assert_eq!(nav(vec![node("e", 0., -300.), node("s", 0., 0.), node("a", 150., 400.), node("b", 400., 150.),
-            link("1", "e", "s", true), link("2", "e", "a", true), link("3", "e", "b", true)], "s", Down), "a");
-        let last = || vec![node("d", 300., 80.), node("s", 300., 270.), node("a", 580., 470.), node("b", 0., 630.), node("f", 900., 400.),
-            link("1", "d", "s", true), link("2", "d", "a", true), link("3", "s", "b", true), link("4", "d", "f", true)];
-        assert_eq!(nav(last(), "s", Right), "a");
-        assert_eq!(nav(last(), "s", Down), "b");
+        let mut nav = |els: &[Element], from: &str, d: LinkDirection| { c.s = Scene::new(els.to_vec()); c.selected = from.into(); c.navigate(&[d]); c.selected.clone() };
+        //          BLUE <-+
+        //                 UP
+        //     +-> TOP -+   ^
+        // RED |        | +-> R1
+        //     +-> BOT  +- MID
+        //                +-> R2
+        let bx = |id: &str, x: f64, y: f64| rect(id, x, y, 237., 117.);
+        let els = [bx("red", 0., 327.), bx("top", 337., 218.), bx("bot", 337., 435.), bx("mid", 674., 435.), bx("r1", 1011., 327.), bx("r2", 1011., 544.), bx("up", 844., 110.), bx("blue", 506., 0.),
+            link("1", "red", "top", true), link("2", "red", "bot", true), link("3", "top", "mid", true), link("4", "mid", "r1", true), link("5", "mid", "r2", true), link("6", "r1", "up", true), link("7", "up", "blue", true)];
+        // nothing is level with BLUE: TOP, down and to the left, is much
+        // nearer than RED, which is more to the left than below
+        assert_eq!(nav(&els, "blue", Left), "top");
+        // TOP is also what's below BLUE, not UP: BLUE links to it, but it's
+        // beside BLUE rather than below
+        assert_eq!(nav(&els, "blue", Down), "top");
+        // RED is level with R1 but three columns away: MID, next to R1 and
+        // half a row lower, wins
+        assert_eq!(nav(&els, "r1", Left), "mid");
+        //     GREEN
+        //     ^
+        // L --+     R
+        // ^         ^
+        // +- BLUE --+
+        let els = [bx("green", 287., 0.), bx("l", 0., 589.), bx("r", 604., 589.), bx("blue", 288., 789.),
+            link("1", "blue", "l", true), link("2", "blue", "r", true), link("3", "l", "green", true)];
+        // L and R are linked from BLUE and several times nearer, but more
+        // beside it than above: GREEN, straight above, wins
+        assert_eq!(nav(&els, "blue", Up), "green");
+    }
+
+    /// flowchart.test.tsx (upstream c0a0ca348): "takes a bigger node as near
+    /// as its nearest part".
+    #[test]
+    fn navigation_takes_a_bigger_node_as_near_as_its_nearest_part() {
+        let mut c = Chart::new(root());
+        let mut nav = |els: &[Element], from: &str, d: LinkDirection| { c.s = Scene::new(els.to_vec()); c.selected = from.into(); c.navigate(&[d]); c.selected.clone() };
+        //      U
+        //      v
+        // L -> [W          ]
+        //      v
+        //      K
+        let els = [node("u", 0., -180.), rect("w", 0., 0., 800., 80.), node("k", 40., 180.), node("l", -300., 0.),
+            link("1", "u", "w", true), link("2", "l", "w", true), link("3", "w", "k", true)];
+        // W's center is far to the right of K's, but W is right above K
+        assert_eq!(nav(&els, "k", Up), "w");
+        // W's center is far, but W starts right next to L, nearer than U
+        assert_eq!(nav(&els, "l", Right), "w");
+        // W and K are below U, K a bit more to the right: neither is to the
+        // right of U
+        assert_eq!(nav(&els, "u", Right), "u");
     }
 }

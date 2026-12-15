@@ -86,6 +86,36 @@ mod board {
     }
     fn apply(before: &ElementMap, after: &ElementMap) -> (ElementMap, bool) { apply_with(before, after, &mut NoHooks) }
 
+    /// delta.test.tsx "index collisions" (upstream 82190fb28): elements given
+    /// an index another has keep what they can; only the ones left sharing an
+    /// index get new ones, and those not changed are left as they were.
+    #[test]
+    fn index_collisions_leave_the_unchanged_alone() {
+        let rect = |id: &str, index: &str, deleted: bool| with(&rect_el(id, index), |e| e.is_deleted = deleted);
+        let reindex = |els: &ElementMap, to: &[(&str, &str)]| {
+            let next: ElementMap = els.iter().map(|e| match to.iter().find(|(id, _)| *id == e.id) {
+                Some((_, i)) => with(e, |e| { e.index = Some(i.to_string()); e.version += 1; }),
+                None => e.clone(),
+            }).collect();
+            apply(els, &next).0
+        };
+        let indices = |m: &ElementMap| m.iter().map(|e| format!("{}:{}", e.id, e.index.as_deref().unwrap_or(""))).collect::<Vec<_>>();
+
+        // an element given the index of the next one
+        let els = map(vec![rect("a", "a1", false), rect("b", "a2", false)]);
+        let next = reindex(&els, &[("a", "a2")]);
+        assert_eq!(indices(&els), ["a:a1", "b:a2"]);
+        assert_eq!(next.get("b"), els.get("b"), "b keeps its index and stays as it was");
+        assert_ne!(next.get("a").unwrap().index.as_deref(), Some("a2"));
+
+        // an element and a deleted one given the index of a third
+        let els = map(vec![rect("c", "a1", false), rect("a", "a2", false), rect("b", "a3", true)]);
+        let next = reindex(&els, &[("a", "a1"), ("b", "a1")]);
+        assert_eq!(indices(&els), ["c:a1", "a:a2", "b:a3"]);
+        assert_eq!(next.get("c"), els.get("c"), "c keeps its index and stays as it was");
+        assert_eq!(next.ids().collect::<Vec<_>>(), ["a", "b", "c"]);
+    }
+
     /// The container (rectangle, sticky note or arrow) with an empty (or
     /// given) label, and the scene with the label deleted.
     fn bound_text(ty: ElementType, text: &str) -> (Element, Element, ElementMap, ElementMap) {
@@ -515,6 +545,66 @@ mod board {
         assert_eq!(ed.stacks(), (1, 0));
         select_group(&mut ed);
         assert_eq!(ed.stacks(), (1, 0));
+    }
+
+    /// wrap.test.tsx (upstream 82190fb28): "restores the stacking order when
+    /// undoing wraps": `z` gets framed along with `A`, `c` along with `B`,
+    /// each frame taking its lowest child's place; two undos give the order back.
+    #[test]
+    fn undoing_wraps_restores_the_stacking_order() {
+        use board_model::actions::{WrapMemory, action_toggle_wrap};
+        use board_model::binding::NO_BINDING_HOOKS;
+        use board_model::text_measure::TestMeasure;
+        let mut ed = Ed::new();
+        let r = |id: &str, x: f64, w: f64| api_rect(|o| { o.id = Some(id.into()); (o.x, o.y, o.width, o.height) = (x, 0., w, 200.); });
+        ed.update(Some(vec![r("A", 0., 200.), r("B", 300., 200.), r("z", 150., 60.), r("c", 290., 50.)]), |_| {}, Some(CaptureUpdateAction::Immediately));
+        let mut mem = WrapMemory::default();
+        for id in ["A", "B"] {
+            ed.app.selected_element_ids = BTreeSet::from([id.to_string()]);
+            mem.observe(&ed.app.selected_element_ids);
+            let res = action_toggle_wrap(ed.scene.elements_including_deleted(), &ed.app, &mut mem, &TestMeasure, &NO_BINDING_HOOKS);
+            if let Some(els) = res.elements { ed.scene.replace_all_elements(els); }
+            if let Some(a) = res.app_state { ed.app = a; }
+            ed.commit(Some(res.capture_update));
+        }
+        let frame_of = |ed: &Ed, id: &str| ed.scene.get_element(id).unwrap().frame_id.clone();
+        assert!(frame_of(&ed, "A").is_some());
+        assert_eq!(frame_of(&ed, "z"), frame_of(&ed, "A"));
+        assert_eq!(frame_of(&ed, "c"), frame_of(&ed, "B"));
+        ed.undo();
+        ed.undo();
+        let order: Vec<String> = ed.scene.non_deleted_elements().map(|e| e.id.clone()).collect();
+        assert_eq!(order, ["A", "B", "z", "c"]);
+    }
+
+    /// history.test.tsx (upstream 82190fb28): "should restore elements' order
+    /// when a deleted element holds a restored index". It passes in the port
+    /// without that commit's fix too (checked), so it guards the result, not
+    /// the fix; `index_collisions_leave_the_unchanged_alone` tells them apart.
+    #[test]
+    fn undo_restores_the_order_when_a_deleted_element_holds_a_restored_index() {
+        let mut ed = Ed::new();
+        let reindexed = |e: &Element, i: &str| with(e, |e| e.index = Some(i.into()));
+        let (z, y) = (rect_el("z", "a1V"), rect_el("y", "a2"));
+        let a = rect_el("a", "a1G");
+        // takes the index `z` leaves, to keep once undone (deleted)
+        let b = rect_el("b", "a1V");
+        let c = rect_el("c", "a4");
+        let (y_back, z_forward) = (reindexed(&y, "a0V"), reindexed(&z, "a2"));
+        ed.update(Some(vec![z.clone(), y.clone()]), |_| {}, Some(CaptureUpdateAction::Never));
+        for els in [
+            vec![y_back.clone(), z.clone()],
+            vec![y_back.clone(), a.clone(), b.clone(), z_forward.clone(), c.clone()],
+            vec![y_back.clone(), reindexed(&b, "a0Z"), a.clone(), reindexed(&c, "a1l"), z_forward.clone()],
+        ] {
+            ed.update(Some(els), |_| {}, Some(CaptureUpdateAction::Immediately));
+        }
+        assert_eq!(ed.stacks(), (3, 0));
+        ed.undo();
+        ed.undo();
+        ed.undo();
+        let live: Vec<String> = ed.scene.non_deleted_elements().map(|e| e.id.clone()).collect();
+        assert_eq!(live, ["z", "y"]);
     }
 
     #[test]

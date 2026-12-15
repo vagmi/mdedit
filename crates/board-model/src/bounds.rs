@@ -142,10 +142,31 @@ fn get_segments_on_ellipse(e: &Element) -> Vec<Segment> {
     let (a, b) = (e.width / 2., e.height / 2.);
     const N: usize = 90;
     let dt = PI * 2. / N as f64;
-    let pts: Vec<Point> = (0..N).map(|i| { let t = i as f64 * dt; point_rotate_rads([c[0] + a * t.cos(), c[1] + b * t.sin()], c, e.angle) }).collect();
+    let on = |t: f64| point_rotate_rads([c[0] + a * t.cos(), c[1] + b * t.sin()], c, e.angle);
+    let pts: Vec<Point> = if let Some(arc) = crate::ellipse_arc::arc_of(e).filter(|a| crate::ellipse_arc::is_partial_ellipse_arc(Some(*a))) {
+        // the wedge: from the centre along the arc and back (upstream f50332d53)
+        let steps = ((arc.sweep / dt).ceil() as usize).max(1);
+        std::iter::once(c).chain((0..=steps).map(|i| on(arc.start + (i as f64 / steps as f64) * arc.sweep))).chain(std::iter::once(c)).collect()
+    } else {
+        (0..N).map(|i| on(i as f64 * dt)).collect()
+    };
+    let n = pts.len();
     let mut out: Vec<Segment> = pts.windows(2).map(|w| [w[0], w[1]]).collect();
-    out.push([pts[N - 1], pts[0]]);
+    out.push([pts[n - 1], pts[0]]);
     out
+}
+
+/// `getElementVisibleBounds`: the bounds of what an element draws: its
+/// bounds, but for an ellipse's wedge, whose element bounds are the whole
+/// ellipse's (what wedges are aligned and resized by), while selecting goes
+/// by what there is to see (upstream f50332d53).
+pub fn get_element_visible_bounds(e: &Element, map: &dyn ElementsMap) -> Bounds {
+    if !crate::ellipse_arc::is_ellipse_arc_element(e) { return get_element_bounds(e, map, false); }
+    let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    for s in get_segments_on_ellipse(e) {
+        for [x, y] in s { b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]; }
+    }
+    b
 }
 
 /// `getRectangleBoxAbsoluteCoords` for `(x, y, width, height)`.
@@ -478,6 +499,13 @@ pub fn get_center_for_bounds(b: Bounds) -> Point { [b[0] + (b[2] - b[0]) / 2., b
 
 /// `aabbForElement`; `offset` is top, right, bottom, left.
 pub fn aabb_for_element(e: &Element, map: &dyn ElementsMap, offset: Option<[f64; 4]>) -> Bounds {
+    // an ellipse's wedge is all there is of it for an arrow to go around or
+    // head for: the rest of its ellipse's box is empty (upstream f50332d53)
+    if crate::ellipse_arc::is_ellipse_arc_element(e) {
+        let [x1, y1, x2, y2] = get_element_visible_bounds(e, map);
+        let [t, r, d, l] = offset.unwrap_or([0.; 4]);
+        return [x1 - l, y1 - t, x2 + r, y2 + d];
+    }
     let c = element_center_point(e, map, 0., 0.);
     let r = |x: f64, y: f64| point_rotate_rads([x, y], c, e.angle);
     let pts = [r(e.x, e.y), r(e.x + e.width, e.y), r(e.x + e.width, e.y + e.height), r(e.x, e.y + e.height)];
@@ -506,6 +534,9 @@ pub struct OverlapQuery<'a> {
     pub ignore: Option<&'a dyn Fn(&Element) -> bool>,
     /// Whether elements extend by their stroke, as they render (default).
     pub include_stroke: bool,
+    /// Whether an element counts by what it draws
+    /// (`get_element_visible_bounds`) rather than its own bounds.
+    pub by_visible_part: bool,
 }
 
 /// `elementsOverlappingBBox`: the elements a selection box picks, in their
@@ -521,7 +552,7 @@ pub fn elements_overlapping_bbox<'e>(elements: &'e [Element], map: &dyn Elements
         if q.ignore.is_some_and(|f| f(e)) { continue; }
         if let Some(g) = e.group_ids.last() { groups.entry(g.as_str()).or_default().push(i); }
         let sw = if q.include_stroke { e.stroke_width } else { 0. };
-        let b = get_element_bounds(e, map, false);
+        let b = if q.by_visible_part { get_element_visible_bounds(e, map) } else { get_element_bounds(e, map, false) };
         let mut aabb = [b[0] - sw / 2., b[1] - sw / 2., b[2] + sw / 2., b[3] + sw / 2.];
         let mut label: Option<Bounds> = None;
         if e.is_arrow() && let Some(t) = get_bound_text_element(e, map) {
@@ -545,6 +576,10 @@ pub fn elements_overlapping_bbox<'e>(elements: &'e [Element], map: &dyn Elements
             let center = element_center_point(e, map, 0., 0.);
             let mut hit = if let Some(pts) = e.points() {
                 pts.iter().any(|p| point_inside_bounds(point_rotate_rads([e.x + p[0], e.y + p[1]], center, e.angle), sel))
+            } else if crate::ellipse_arc::is_ellipse_arc_element(e) {
+                // (not for an ellipse's wedge, which may not draw these points
+                // of its ellipse: left to its outline below)
+                false
             } else {
                 let n = get_element_bounds(e, map, true);
                 [[(n[0] + n[2]) / 2., n[1]], [n[2], (n[1] + n[3]) / 2.], [(n[0] + n[2]) / 2., n[3]], [n[0], (n[1] + n[3]) / 2.]].iter()

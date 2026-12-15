@@ -67,6 +67,7 @@ mod board {
             "curve" => rough::curve(&points(&a[0]), &o),
             "path" => rough::path(a[0].as_str().unwrap(), &o),
             "arc" => rough::arc(n(0), n(1), n(2), n(3), n(4), n(5), a[6].as_bool().unwrap(), &o),
+            "ellipseArc" => rough::ellipse_arc(n(0), n(1), n(2), n(3), n(4), n(5), &o),
             other => panic!("unknown call {other}"),
         }
     }

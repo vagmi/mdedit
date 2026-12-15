@@ -28,7 +28,9 @@ pub fn should_discard_remote_element(editing: &[&str], local: Option<&Element>, 
 /// `reconcileElements`: `local` and `remote` merged, remote elements first
 /// (in their order), then the local ones remote doesn't have, then sorted by
 /// fractional index. `editing`: ids of local elements being created or
-/// resized, which keep their local copy.
+/// resized, which keep their local copy. Not a text in its editor: the editor
+/// holds the draft and writes it over whatever the scene has by then, so a
+/// newer remote copy is taken (upstream 894589f39).
 pub fn reconcile_elements(local: &[Element], remote: &[Element], editing: &[&str]) -> Vec<Element> {
     let local_map: FxHashMap<&str, &Element> = local.iter().map(|e| (e.id.as_str(), e)).collect();
     let mut out: Vec<Element> = Vec::with_capacity(local.len().max(remote.len()));

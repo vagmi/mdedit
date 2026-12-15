@@ -1,6 +1,6 @@
 //! Flowcharts: Ctrl+arrow creates successor nodes linked by elbow arrows,
 //! Alt+arrow walks the chart. Port of Excalidraw `element/src/flowchart.ts`
-//! @ 3a317b5.
+//! @ 0d9da45.
 //!
 //! The new nodes and arrows are pending (`FlowChartCreator::pending_nodes`)
 //! until the app inserts them when Ctrl is released. As upstream, binding
@@ -191,15 +191,22 @@ fn create_binding_arrow(start_id: &str, end: Element, direction: LinkDirection, 
     (end, arrow)
 }
 
-// Alt+arrow moves to the node of the chart that looks next that way: the
-// nearest of the first non-empty tier of
-// 1. nodes in line (same row for left/right, column for up/down),
-// 2. linked nodes whose center is past the edge, at any angle,
-// 3. nodes whose center is in the 45° cone that way,
-// 4. any other node whose center is past the edge.
-// Near ties (within 10%) go to a node linked to, then from, then the more
-// level one, then reading order.
+// Alt+arrow moves to the node of the chart that looks next that way
+// (upstream c0a0ca348). Picture a bubble growing out of the current node that
+// way: an ellipse that always touches the node's center, with its own center
+// on the pressed axis, somewhat longer than it's wide. The first node it
+// reaches wins, so a node counts as far as
+//
+//   forward + (NAVIGATION_SIDEWAYS_WEIGHT * sideways)² / forward
+//
+// Offsets are between centers; of two nodes of different sizes, the bigger
+// counts as one of the smaller's size slid within itself toward the other.
+// Only nodes whose center lies past the current one's edge that way take
+// part. Near ties (within 10%) go to a node linked to, then from, then the
+// more level one, then reading order.
 const NAVIGATION_TIE_TOLERANCE: f64 = 0.1;
+// How much longer than wide the bubble is.
+const NAVIGATION_SIDEWAYS_WEIGHT: f64 = 1.5;
 
 /// `FlowChartNavigator`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -222,8 +229,8 @@ fn find_node_in_direction(node: &Element, scene: &Scene, direction: LinkDirectio
     let sign = if matches!(direction, LinkDirection::Right | LinkDirection::Down) { 1. } else { -1. };
     let axes = |b: Bounds| if horizontal { (b[0], b[2], b[1], b[3]) } else { (b[1], b[3], b[0], b[2]) };
     let (nms, nme, ncs, nce) = axes(aabb_for_element(node, scene, None));
+    let (n_main_size, n_cross_size) = (nme - nms, nce - ncs);
     let (nmc, ncc) = ((nms + nme) / 2., (ncs + nce) / 2.);
-    let edge = if sign > 0. { nme } else { nms };
     let (mut succ, mut pred) = (FxHashSet::default(), FxHashSet::default());
     for e in scene.non_deleted_elements() {
         if !e.is_arrow() { continue; }
@@ -232,29 +239,25 @@ fn find_node_in_direction(node: &Element, scene: &Scene, direction: LinkDirectio
         if t.element_id == node.id { pred.insert(s.element_id.clone()); }
     }
     let rank = |id: &str| if succ.contains(id) { 0 } else if pred.contains(id) { 1 } else { 2 };
-    struct Cand<'a> { node: &'a Element, tier: u8, distance: f64, cross_center: f64 }
+    struct Cand<'a> { node: &'a Element, distance: f64, cross_center: f64 }
     let cands: Vec<Cand> = get_connected_flowchart_nodes(node, scene).into_iter().filter_map(|c| {
         let (ms, me, cs, ce) = axes(aabb_for_element(c, scene, None));
+        let (main_size, cross_size) = (me - ms, ce - cs);
         let (mc, cc) = ((ms + me) / 2., (cs + ce) / 2.);
-        if (mc - nmc) * sign <= 0. { return None; }
-        // positive when apart along that axis
-        let main_gap = (ms - nme).max(nms - me);
-        let cross_gap = (cs - nce).max(ncs - ce);
-        let in_cone = (mc - nmc).abs() >= (cc - ncc).abs();
-        // either center within the other's span: mostly the same row
-        let in_line = (ncs < cc && cc < nce) || (cs < ncc && ncc < ce);
-        let past = (mc - edge) * sign > 0.;
-        let tier = if in_line { 0 } else if past && rank(&c.id) < 2 { 1 } else if in_cone { 2 } else if past { 3 } else { return None };
-        let distance = if tier == 0 { main_gap.max(0.) } else { main_gap.max(0.).hypot(cross_gap.max(0.)) };
-        Some(Cand { node: c, tier, distance, cross_center: cc })
+        // offsets between the centers, less the room the bigger node has to
+        // slide toward the other within itself
+        let forward = (mc - nmc) * sign - (main_size - n_main_size).abs() / 2.;
+        let sideways = ((cc - ncc).abs() - (cross_size - n_cross_size).abs() / 2.).max(0.);
+        // the center has to lie past the current node's edge
+        if forward <= main_size.min(n_main_size) / 2. { return None; }
+        Some(Cand { node: c, distance: forward + (NAVIGATION_SIDEWAYS_WEIGHT * sideways).powi(2) / forward, cross_center: cc })
     }).collect();
-    let top = cands.iter().map(|c| c.tier).min()?;
-    let pool: Vec<&Cand> = cands.iter().filter(|c| c.tier == top).collect();
-    let nearest = pool.iter().map(|c| c.distance).fold(f64::INFINITY, f64::min);
+    if cands.is_empty() { return None; }
+    let nearest = cands.iter().map(|c| c.distance).fold(f64::INFINITY, f64::min);
     let tol = (nearest * NAVIGATION_TIE_TOLERANCE).max(1.);
     let off = |c: &Cand| (c.cross_center - ncc).abs();
     let cmp_off = |a: &Cand, b: &Cand| if (off(a) - off(b)).abs() > 1. { off(a) - off(b) } else { 0. };
-    let mut near: Vec<&Cand> = pool.into_iter().filter(|c| c.distance <= nearest + tol).collect();
+    let mut near: Vec<&Cand> = cands.iter().filter(|c| c.distance <= nearest + tol).collect();
     // JS sort comparator: the first non-zero difference
     near.sort_by(|a, b| {
         let d = [(rank(&a.node.id) - rank(&b.node.id)) as f64, cmp_off(a, b), a.cross_center - b.cross_center, a.distance - b.distance];

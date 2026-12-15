@@ -774,6 +774,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "html5ever",
+ "lz-str",
  "markup5ever_rcdom",
  "miniz_oxide 0.9.1",
  "regex",
@@ -3980,6 +3981,12 @@ dependencies = [
  "lyon_geom",
  "num-traits",
 ]
+
+[[package]]
+name = "lz-str"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "39f3d72d77227090eed75ea331285a53726e78374a1f357ff5757702c23c70cc"
 
 [[package]]
 name = "mac"

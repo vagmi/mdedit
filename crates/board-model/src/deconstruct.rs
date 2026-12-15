@@ -111,7 +111,75 @@ pub fn get_diamond_base_corners(e: &Element) -> [Curve; 4] {
 /// `deconstructDiamondElement`: **unrotated** sides and corner cubics.
 pub fn deconstruct_diamond_element(e: &Element, offset: f64) -> ElementParts { sides_and_corners(offset_corners(get_diamond_base_corners(e), offset)) }
 
+/// `deconstructEllipseArcElement` (upstream f50332d53): the outline of an
+/// ellipse's wedge, **unrotated**: the two edges from the centre and the arc
+/// as cubics (a cubic follows up to an eighth of an ellipse to within a few
+/// millionths of its radius). With an `offset`, the outline that far outside
+/// the wedge: the edges moved sideways, the arc on a larger ellipse, straight
+/// joins between. (Upstream caches it per version; callers cache here.)
+pub fn deconstruct_ellipse_arc_element(e: &Element, offset: f64) -> ElementParts {
+    let Some(arc) = crate::ellipse_arc::arc_of(e) else { return (vec![], vec![]) };
+    let (cx, cy, rx, ry) = (e.x + e.width / 2., e.y + e.height / 2., e.width / 2., e.height / 2.);
+    let (start, sweep) = (arc.start, arc.sweep);
+    let end = start + sweep;
+    let point_at = |a: f64, extra: f64| [cx + (rx + extra) * a.cos(), cy + (ry + extra) * a.sin()];
+    let pieces = ((sweep / (std::f64::consts::PI / 4.)).ceil() as usize).max(1);
+    let step = sweep / pieces as f64;
+    let handle = 4. / 3. * (step / 4.).tan();
+    let curves: Vec<Curve> = (0..pieces).map(|i| {
+        let from = start + i as f64 * step;
+        let to = from + step;
+        let [fx, fy] = point_at(from, offset);
+        let [tx, ty] = point_at(to, offset);
+        [[fx, fy], [fx - handle * (rx + offset) * from.sin(), fy + handle * (ry + offset) * from.cos()],
+            [tx + handle * (rx + offset) * to.sin(), ty - handle * (ry + offset) * to.cos()], [tx, ty]]
+    }).collect();
+    let center = [cx, cy];
+    let lines = if offset == 0. {
+        vec![[center, point_at(start, 0.)], [point_at(end, 0.), center]]
+    } else {
+        // how far to move an edge sideways, away from the wedge: across the
+        // edge, on the side the arc doesn't run to (for the end edge: runs from)
+        let sideways = |angle: f64, away: f64| {
+            let [x, y] = point_at(angle, 0.);
+            let len = (x - cx).hypot(y - cy);
+            let len = if len == 0. { 1. } else { len };
+            let across = [-(y - cy) / len, (x - cx) / len];
+            // the direction the arc runs in at this angle
+            let along = [-rx * angle.sin(), ry * angle.cos()];
+            let dot = across[0] * along[0] + across[1] * along[1];
+            // (JS Math.sign: 0 for 0)
+            let sign = if dot > 0. { 1. } else if dot < 0. { -1. } else { 0. } * away;
+            [across[0] * sign * offset, across[1] * sign * offset]
+        };
+        let moved = |p: Point, by: [f64; 2]| [p[0] + by[0], p[1] + by[1]];
+        let (ss, es) = (sideways(start, -1.), sideways(end, 1.));
+        let (start_edge_end, end_edge_start) = (moved(point_at(start, 0.), ss), moved(point_at(end, 0.), es));
+        let (start_center, end_center) = (moved(center, ss), moved(center, es));
+        vec![[start_center, start_edge_end], [start_edge_end, point_at(start, offset)], [point_at(end, offset), end_edge_start],
+            [end_edge_start, end_center], [end_center, start_center]]
+    };
+    (lines, curves)
+}
+
+/// `getClosestPointOnEllipseArcOutline`: the point of a wedge's outline
+/// nearest to `p` (upstream f50332d53).
+pub fn get_closest_point_on_ellipse_arc_outline(e: &Element, map: &dyn ElementsMap, p: Point) -> Point {
+    let c = element_center_point(e, map, 0., 0.);
+    // against the outline as it is before the element's rotation
+    let r = point_rotate_rads(p, c, -e.angle);
+    let (edges, curves) = deconstruct_ellipse_arc_element(e, 0.);
+    let candidates = edges.iter().map(|&[from, to]| {
+        let t = line_segment_closest_parameter(r, [from, to]);
+        [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]
+    }).chain(curves.iter().map(|&k| curve_closest_point(k, r, 1e-3)));
+    let closest = candidates.fold(None::<Point>, |best, q| match best { Some(b) if point_distance(b, r) <= point_distance(q, r) => Some(b), _ => Some(q) });
+    point_rotate_rads(closest.unwrap_or(c), c, e.angle)
+}
+
 /// `getAllMidpoints`: right, bottom, left, top midpoints of the outline.
+/// (An ellipse's wedge has none upstream: the callers that snap to them
+/// check `is_ellipse_arc_element` first.)
 pub fn get_all_midpoints(e: &Element, map: &dyn ElementsMap) -> [Point; 4] {
     let c = element_center_point(e, map, 0., 0.);
     if e.ty() == ElementType::Diamond { return get_diamond_base_corners(e).map(|k| point_rotate_rads(bezier_equation(k, 0.5), c, e.angle)); }

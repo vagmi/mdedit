@@ -103,7 +103,7 @@ pub fn new_element(ty: ElementType, o: ElementOpts) -> Element {
     let kind = match ty {
         ElementType::Selection => Kind::Selection,
         ElementType::Diamond => Kind::Diamond,
-        ElementType::Ellipse => Kind::Ellipse,
+        ElementType::Ellipse => Kind::Ellipse { arc: None },
         _ => Kind::Rectangle,
     };
     new_element_base(kind, o)

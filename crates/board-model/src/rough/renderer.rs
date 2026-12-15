@@ -3,7 +3,7 @@
 //! same ops.
 
 use super::path_data::Seg;
-use super::{fillers, Op, OpSet, OpSetType, Options, Random};
+use super::{fillers, FillStyle, Op, OpSet, OpSetType, Options, Random};
 use crate::math::Point;
 use std::f64::consts::PI;
 
@@ -165,6 +165,138 @@ pub fn pattern_fill_arc(x: f64, y: f64, w: f64, h: f64, start: f64, stop: f64, o
 
 /// `doubleLineFillOps`.
 pub fn double_line_fill_ops(x1: f64, y1: f64, x2: f64, y2: f64, o: &Options, r: &mut Random) -> Vec<Op> { double_line(x1, y1, x2, y2, o, r, true) }
+
+// ---------------------------------------------------------------------------
+// ellipse arcs (pie wedges): @excalidraw/sloppy `renderer.ts` @ 0d9da45
+// (`ellipseArc`, `ellipseArcFill`, `_ellipseArc`, `withStream`), which
+// replaces rough.js's `arc` for Excalidraw's wedges (upstream f50332d53)
+// ---------------------------------------------------------------------------
+
+/// What `ellipse_arc` makes: the outline, its estimated points (for a
+/// pattern fill) and the ellipse it's on.
+#[derive(Clone, Debug)]
+pub struct EllipseArcResult {
+    pub estimated_points: Vec<Point>,
+    pub opset: OpSet,
+    pub ellipse_params: EllipseParams,
+    /// Where the `Math.random()` stand-in is after the outline, for the fill.
+    math: Random,
+}
+
+/// `ARC_STREAM`: each part of a wedge draws from a random stream of its own.
+#[derive(Clone, Copy)]
+enum ArcStream { Stroke = 0, OverlayStroke = 1, Edges = 2, Fill = 3 }
+
+/// `withStream`: the options with the stream's seed, and its randomizer,
+/// whose `Math.random()` stand-in goes on from `math` (one global upstream,
+/// shared by the streams; seeded from the options' own seed).
+fn with_stream(o: &Options, stream: ArcStream, math: &Random) -> (Options, Random) {
+    let mut seed = o.seed;
+    if seed != 0 {
+        // JS: Math.imul(seed ^ Math.imul(stream + 1, 0x9e3779b1), 0x85ebca6b)
+        let a = (seed as i32) ^ ((stream as i32) + 1).wrapping_mul(0x9e3779b1u32 as i32);
+        let m = a.wrapping_mul(0x85ebca6bu32 as i32) as u32;
+        // odd, as the generator loses its low bits to an even seed
+        seed = (((m ^ (m >> 15)) >> 1) | 1) as i64;
+    }
+    let mut r = Random::created(seed);
+    r.continue_math_from(math);
+    (Options { seed, ..o.clone() }, r)
+}
+
+/// `normalizeArc`: a negative sweep runs the other way; at most a turn.
+fn normalize_arc(start: f64, sweep: f64) -> (f64, f64) {
+    let (start, sweep) = if sweep < 0. { (start + sweep, -sweep) } else { (start, sweep) };
+    (start, sweep.min(std::f64::consts::PI * 2.))
+}
+
+/// `ellipseArc`: the wedge's outline, its arc and the two edges to the centre.
+#[allow(clippy::too_many_arguments)]
+pub fn ellipse_arc(x: f64, y: f64, w: f64, h: f64, start: f64, sweep: f64, o: &Options) -> EllipseArcResult {
+    let (start, sweep) = normalize_arc(start, sweep);
+    let (stroke, mut rs) = with_stream(o, ArcStream::Stroke, &Random::new(o.seed));
+    let params = generate_ellipse_params(w, h, &stroke, &mut rs);
+    let EllipseParams { rx, ry, .. } = params;
+    let (mut ops, points) = ellipse_arc_ops(x, y, &params, start, sweep, 1., &stroke, &mut rs);
+    let mut last = rs;
+    if !o.disable_multi_stroke && o.roughness != 0. {
+        let (overlay, mut ro) = with_stream(o, ArcStream::OverlayStroke, &last);
+        ops.extend(ellipse_arc_ops(x, y, &params, start, sweep, 1.5, &overlay, &mut ro).0);
+        last = ro;
+    }
+    let (mut edges, mut re) = with_stream(o, ArcStream::Edges, &last);
+    // identical strokes on top of each other only make the line heavier
+    edges.disable_multi_stroke = o.disable_multi_stroke || o.roughness == 0.;
+    let end = start + sweep;
+    ops.extend(double_line(x, y, x + rx * start.cos(), y + ry * start.sin(), &edges, &mut re, false));
+    ops.extend(double_line(x + rx * end.cos(), y + ry * end.sin(), x, y, &edges, &mut re, false));
+    EllipseArcResult { estimated_points: points, opset: OpSet::path(ops), ellipse_params: params, math: re }
+}
+
+/// `ellipseArcFill`: a solid fill gets a roughened wedge of its own; a
+/// pattern fills the wedge's polygon.
+pub fn ellipse_arc_fill(x: f64, y: f64, start: f64, sweep: f64, arc: &EllipseArcResult, o: &Options) -> OpSet {
+    let (fill, mut rf) = with_stream(o, ArcStream::Fill, &arc.math);
+    if fill.fill_style == FillStyle::Solid {
+        let (start, sweep) = normalize_arc(start, sweep);
+        let (mut ops, _) = ellipse_arc_ops(x, y, &arc.ellipse_params, start, sweep, 1., &fill, &mut rf);
+        ops.push(Op::LineTo([x, y]));
+        return OpSet { ty: OpSetType::FillPath, ops };
+    }
+    let mut polygon = arc.estimated_points.clone();
+    polygon.push([x, y]);
+    pattern_fill_polygons(&mut [polygon], &fill, &mut rf)
+}
+
+/// `_ellipseArc`: the arc as a curve through roughened points, cut where the
+/// sweep ends; its ops, and the points on it.
+#[allow(clippy::too_many_arguments)]
+fn ellipse_arc_ops(cx: f64, cy: f64, p: &EllipseParams, start: f64, sweep: f64, off: f64, o: &Options, r: &mut Random) -> (Vec<Op>, Vec<Point>) {
+    let EllipseParams { rx, ry, increment } = *p;
+    // as `_computeEllipsePoints()` steps around the whole ellipse
+    let step = if o.roughness == 0. { increment / 4. } else { increment };
+    // the whole steps the arc takes, and how much of another one
+    let mut steps = (sweep / step).floor();
+    let mut rest = sweep / step - steps;
+    if rest < 1e-9 && steps > 0. { steps -= 1.; rest = 1.; }
+    let steps = steps as usize;
+    let point = |i: f64, d: Point| [d[0] + cx + rx * (start + i * step).cos(), d[1] + cy + ry * (start + i * step).sin()];
+    let roughen = |r: &mut Random| { let dx = offset_opt(off, o, r, 1.); [dx, offset_opt(off, o, r, 1.)] };
+    // the points get their random numbers in order, for a longer sweep to
+    // leave those of the points there are alone
+    let mut points = vec![point(-1., roughen(r))];
+    let second = if o.preserve_vertices { [0., 0.] } else { roughen(r) };
+    points.push(point(0., second));
+    for i in 1..=steps {
+        let [dx, dy] = roughen(r);
+        // the arc ends on the ellipse: a point is the further off it the
+        // further it is from the end, up to a step away
+        let settled = (sweep / step - i as f64).min(1.);
+        points.push(point(i as f64, [dx * settled, dy * settled]));
+    }
+    points.push(point(steps as f64 + 1., [0., 0.]));
+    points.push(point(steps as f64 + 2., [0., 0.]));
+    let mut ops = curve_ops(&points, o, r);
+    // cut the curve between the last two points where the sweep ends
+    let from = points[steps + 1];
+    let Some(Op::BCurveTo(h1, h2, to)) = ops.last().copied() else { return (ops, points) };
+    let mix = |a: f64, b: f64| a + (b - a) * rest;
+    let cut = |axis: usize| {
+        let a = mix(from[axis], h1[axis]);
+        let b = mix(h1[axis], h2[axis]);
+        let c = mix(h2[axis], to[axis]);
+        [a, mix(a, b), mix(mix(a, b), mix(b, c))]
+    };
+    let (cx_, cy_) = (cut(0), cut(1));
+    // the cut is next to where the arc ends on the ellipse, and at it as the
+    // sweep passes a point: moved there, for the arc to meet its edge
+    let end = [cx + rx * (start + sweep).cos(), cy + ry * (start + sweep).sin()];
+    let n = ops.len();
+    ops[n - 1] = Op::BCurveTo([cx_[0], cy_[0]], [cx_[1] + end[0] - cx_[2], cy_[1] + end[1] - cy_[2]], end);
+    let mut on_arc: Vec<Point> = points[1..steps + 2].to_vec();
+    on_arc.push(end);
+    (ops, on_arc)
+}
 
 // private helpers
 

@@ -143,10 +143,18 @@ fn wrap_line(m: &dyn Measure, line: &str, font: Font, max_width: f64, line_start
         let token = &tokens[i];
         let (token_start, token_end) = (token_offset, token_offset + token.len());
         let test_line = format!("{cur}{token}");
-        // single codepoints are cached: kerning doesn't apply between them
-        let test_width = if is_single_character(token) { cur_width + char_width(m, token, font) } else { get_line_width(m, &test_line, font) };
+        let is_whitespace = token.chars().any(js_space);
+        // single codepoints are cached: kerning doesn't apply between them...
+        let mut test_width = if is_single_character(token) { cur_width + char_width(m, token, font) } else { get_line_width(m, &test_line, font) };
+        // ...except where it does: a single letter kerns with its neighbours
+        // ("A V A"), which the sum leaves out, so before the line breaks on
+        // such a token it's measured as a whole, as the text editor lays it
+        // out (upstream ea74995af)
+        if !cur.is_empty() && !is_whitespace && test_width > max_width && is_single_character(token) {
+            test_width = get_line_width(m, &test_line, font);
+        }
         // build up the line; possibly trailing whitespace skips the check
-        if token.chars().any(js_space) || test_width <= max_width {
+        if is_whitespace || test_width <= max_width {
             if cur.is_empty() { cur_start = token_start; }
             cur = test_line;
             cur_end = token_end;
@@ -189,11 +197,15 @@ fn wrap_word(m: &dyn Measure, word: &str, font: Font, max_width: f64, word_start
         let (start, end) = (offset, offset + ch.len());
         let w = char_width(m, ch, font);
         offset = end;
-        if cur_width + w <= max_width {
+        let mut test_width = cur_width + w;
+        // the sum leaves out the kerning between the letters: before the word
+        // breaks here, the line is measured as a whole (upstream ea74995af)
+        if !cur.is_empty() && test_width > max_width { test_width = get_line_width(m, &format!("{cur}{ch}"), font); }
+        if test_width <= max_width {
             if cur.is_empty() { cur_start = start; }
             cur.push_str(ch);
             cur_end = end;
-            cur_width += w;
+            cur_width = test_width;
             continue;
         }
         if !cur.is_empty() { lines.push(WrappedTextLine { text: std::mem::take(&mut cur), start: cur_start, end: cur_end }); }

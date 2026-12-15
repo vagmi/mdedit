@@ -409,8 +409,10 @@ pub fn action_change_arrow_type(elements: &[Element], a: &AppState, value: Arrow
         if n.is_elbow_arrow() {
             let s = get_point_at_index_global_coordinates(&n, 0, &map);
             let e = get_point_at_index_global_coordinates(&n, -1, &map);
-            let fp = |end: StartOrEnd| binding_of(&n, end).and_then(|b| map.get(b.element_id.as_str()).map(|t| (b, *t))).map(|(b, t)| FixedPointBinding {
-                fixed_point: calculate_fixed_point_for_elbow_arrow_binding(&n, t, end, &map, a.zoom, a.is_binding_enabled, true), ..b.clone() });
+            // inside-bound ends keep their anchor within the element; only
+            // orbiting ends are snapped to the outline (upstream a0d99e719)
+            let fp = |end: StartOrEnd| binding_of(&n, end).and_then(|b| map.get(b.element_id.as_str()).map(|t| (b, *t))).map(|(b, t)| if b.mode == BindMode::Inside { b.clone() } else { FixedPointBinding {
+                fixed_point: calculate_fixed_point_for_elbow_arrow_binding(&n, t, end, &map, a.zoom, a.is_binding_enabled, true), ..b.clone() } });
             let (sb, eb) = (fp(StartOrEnd::Start), fp(StartOrEnd::End));
             let u = ElbowUpdate { points: Some(vec![[s[0] - n.x, s[1] - n.y], [e[0] - n.x, e[1] - n.y]]), start_binding: Some(sb.clone()), end_binding: Some(eb.clone()), fixed_segments: Some(None), ..Default::default() };
             let routed = update_elbow_arrow_points(&n, &map, &u, &ElbowOptions::default());
@@ -420,12 +422,12 @@ pub fn action_change_arrow_type(elements: &[Element], a: &AppState, value: Arrow
         }
         n
     });
-    let mode = if a.bind_mode == BindMode::Inside { BindMode::Inside } else { BindMode::Orbit };
     for id in rebind {
         let Some(arrow) = next.iter().find(|e| e.id == id).cloned() else { continue };
         for s in [StartOrEnd::Start, StartOrEnd::End] {
             if let Some(b) = binding_of(&arrow, s).filter(|b| map.get(b.element_id.as_str()).is_some_and(|t| !t.is_deleted)) {
-                bind_binding_element(&id, &b.element_id.clone(), mode, s, &mut next, a.zoom, None, true, true);
+                // re-bound with the binding's own mode (upstream a0d99e719)
+                bind_binding_element(&id, &b.element_id.clone(), b.mode, s, &mut next, a.zoom, None, true, true);
             }
         }
     }

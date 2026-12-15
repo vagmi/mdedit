@@ -127,6 +127,7 @@ const BASE_KEYS: &[&str] = &[
 fn type_keys(ty: ElementType, elbow: bool) -> &'static [&'static str] {
     match ty {
         ElementType::StickyNote => &["baseHeight"],
+        ElementType::Ellipse => &["arc"],
         ElementType::Image => &["fileId", "status", "scale", "crop"],
         ElementType::Frame | ElementType::MagicFrame => &["name"],
         ElementType::Text => &["fontSize", "fontFamily", "baseFontSize", "text", "textAlign", "verticalAlign", "containerId", "originalText",
@@ -282,14 +283,16 @@ fn restore_element(o: &Map<String, Value>, opts: &RestoreOpts, pending: &mut Vec
     let mut e = match ty_name {
         "text" => {
             let mut font_size = number(get(o, "fontSize"));
-            let mut font_family = number(get(o, "fontFamily"));
+            // `restoreFontFamily`: kept as the document has it (only a missing
+            // value gets the default), custom families and values this
+            // version can't read included (upstream ea74995af)
+            let mut font_family = get(o, "fontFamily").map_or(DEFAULT_FONT_FAMILY, crate::custom_fonts::font_family_from_value);
             if let Some(font) = o.get("font").and_then(Value::as_str) {
                 let mut parts = font.split(' ');
                 font_size = Some(js_parse_float(parts.next().unwrap_or("")));
-                font_family = Some(parts.next().and_then(font_family_by_name).unwrap_or(DEFAULT_FONT_FAMILY) as f64);
+                font_family = parts.next().and_then(font_family_by_name).unwrap_or(DEFAULT_FONT_FAMILY);
             }
             let font_size = font_size.filter(|s| s.is_finite()).unwrap_or(DEFAULT_FONT_SIZE);
-            let font_family = font_family.filter(|f| *f >= 0. && f.fract() == 0. && *f <= u32::MAX as f64).map_or(DEFAULT_FONT_FAMILY, |f| f as u32);
             let text = str_or(o.get("text"), "").to_owned();
             let line_height = number(get(o, "lineHeight")).filter(|l| *l != 0. && !l.is_nan()).unwrap_or_else(|| {
                 // `restoreLineHeight`: detect it from old diagrams' laid-out height
@@ -371,7 +374,8 @@ fn restore_element(o: &Map<String, Value>, opts: &RestoreOpts, pending: &mut Vec
             let linear = LinearData { points, start_binding, end_binding, start_arrowhead, end_arrowhead };
             handle_oversized_linear(restore_base(o, Kind::Arrow { linear, elbow }, Some((x, y, w, h))))
         }
-        "ellipse" => restore_base(o, Kind::Ellipse, None),
+        // (upstream f50332d53)
+        "ellipse" => restore_base(o, Kind::Ellipse { arc: crate::ellipse_arc::normalize_ellipse_arc_value(get(o, "arc")) }, None),
         "rectangle" => restore_base(o, Kind::Rectangle, None),
         "diamond" => restore_base(o, Kind::Diamond, None),
         "iframe" => restore_base(o, Kind::Iframe, None),

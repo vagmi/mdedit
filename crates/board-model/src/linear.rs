@@ -49,12 +49,16 @@ pub struct InitialState {
     pub arrow_start_is_inside: bool,
     pub alt_focus_point: Option<Point>,
     pub arrow_other_endpoint_initial_binding: Option<FixedPointBinding>,
+    /// The shapes that enclosed the start of the current elbow arrow creation
+    /// or end drag, eligible for binding inside until it ends (upstream
+    /// 4a12effe9; `collision::get_elbow_drag_enclosing_ids`).
+    pub elbow_drag_enclosing_ids: Option<Vec<String>>,
 }
 
 impl Default for InitialState {
     fn default() -> Self {
         InitialState { prev_selected_points_indices: None, last_clicked_point: -1, origin: None, segment_midpoint: SegmentMidpoint::default(),
-            arrow_start_is_inside: false, alt_focus_point: None, arrow_other_endpoint_initial_binding: None }
+            arrow_start_is_inside: false, alt_focus_point: None, arrow_other_endpoint_initial_binding: None, elbow_drag_enclosing_ids: None }
     }
 }
 
@@ -62,7 +66,7 @@ impl InitialState {
     /// The part binding reads (`BindingCtx::drag`).
     pub fn drag_state(&self) -> LinearDragState {
         LinearDragState { origin: self.origin, arrow_start_is_inside: self.arrow_start_is_inside, alt_focus_point: self.alt_focus_point,
-            arrow_other_endpoint_initial_binding: self.arrow_other_endpoint_initial_binding.clone() }
+            arrow_other_endpoint_initial_binding: self.arrow_other_endpoint_initial_binding.clone(), elbow_drag_enclosing_ids: self.elbow_drag_enclosing_ids.clone() }
     }
 }
 
@@ -91,7 +95,13 @@ pub struct LinearElementEditor {
 /// `appState.suggestedBinding`: the element an endpoint would bind to, and
 /// the outline midpoint it would snap to.
 #[derive(Clone, Debug, PartialEq)]
-pub struct SuggestedBinding { pub element: String, pub mid_point: Option<Point> }
+pub struct SuggestedBinding {
+    pub element: String,
+    pub mid_point: Option<Point>,
+    /// The dragged elbow end binds inside it (Alt held): no midpoint
+    /// indicators are drawn (upstream a0d99e719).
+    pub inside: bool,
+}
 
 /// The pointer event's modifiers.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -255,8 +265,9 @@ impl LinearElementEditor {
             [n[0] - point[0], n[1] - point[1]]
         };
         let (positions, updates, hit) = point_dragging_updates(&[idx], dx, dy, [px, py], scene, &element, ctx, angle_locked, mods.alt, self);
+        let (start_inside, end_inside) = updates.as_ref().map_or((None, None), |u| u.inside);
         let mp = MovePointsOpts { is_binding_enabled: Some(ctx.is_binding_enabled),
-            is_midpoint_snapping_enabled: Some(ctx.is_midpoint_snapping_enabled && !angle_locked && !ctx.grid_mode_enabled), ..Default::default() };
+            is_midpoint_snapping_enabled: Some(ctx.is_midpoint_snapping_enabled && !angle_locked && !ctx.grid_mode_enabled), start_inside, end_inside, ..Default::default() };
         let other = binding_updates(updates.as_ref().and_then(|u| u.start_binding.clone()), updates.as_ref().and_then(|u| u.end_binding.clone()));
         move_points(&self.element_id, scene, &positions, Some(&other), &mp, ctx.hooks);
         let mut suggested = None;
@@ -311,8 +322,9 @@ impl LinearElementEditor {
             [n[0] - dragging_point[0], n[1] - dragging_point[1]]
         };
         let (positions, updates, hit) = point_dragging_updates(&selected, dx, dy, [px, py], scene, &element, ctx, angle_locked, mods.alt, self);
+        let (start_inside, end_inside) = updates.as_ref().map_or((None, None), |u| u.inside);
         let mp = MovePointsOpts { is_binding_enabled: Some(ctx.is_binding_enabled),
-            is_midpoint_snapping_enabled: Some(ctx.is_midpoint_snapping_enabled && !angle_locked && !ctx.grid_mode_enabled), ..Default::default() };
+            is_midpoint_snapping_enabled: Some(ctx.is_midpoint_snapping_enabled && !angle_locked && !ctx.grid_mode_enabled), start_inside, end_inside, ..Default::default() };
         let other = binding_updates(updates.as_ref().and_then(|u| u.start_binding.clone()), updates.as_ref().and_then(|u| u.end_binding.clone()));
         move_points(&self.element_id, scene, &positions, Some(&other), &mp, ctx.hooks);
         let mut suggested = None;
@@ -380,7 +392,7 @@ impl LinearElementEditor {
         } else if has(&self.selected_points_indices) { Some(vec![lc as usize]) } else { self.selected_points_indices.clone() };
         LinearElementEditor {
             segment_mid_point_hovered_coords: None, hover_point_index: -1, selected_points_indices: selected, is_dragging: false, custom_line_angle: None,
-            initial_state: InitialState { origin: None, arrow_start_is_inside: false, arrow_other_endpoint_initial_binding: None, ..st.clone() },
+            initial_state: InitialState { origin: None, arrow_start_is_inside: false, arrow_other_endpoint_initial_binding: None, elbow_drag_enclosing_ids: None, ..st.clone() },
             ..self.clone()
         }
     }
@@ -427,7 +439,7 @@ impl LinearElementEditor {
                     prev_selected_points_indices: self.selected_points_indices.clone(), last_clicked_point: -1, origin: Some(pointer),
                     segment_midpoint: SegmentMidpoint { value: segment_midpoint, index: segment_midpoint_index, added: false },
                     arrow_start_is_inside: ctx.arrow_start_is_inside(), alt_focus_point: None,
-                    arrow_other_endpoint_initial_binding: element.linear().and_then(|l| l.start_binding.clone()),
+                    arrow_other_endpoint_initial_binding: element.linear().and_then(|l| l.start_binding.clone()), elbow_drag_enclosing_ids: None,
                 },
                 selected_points_indices: Some(vec![pts(e).len() - 1]), last_uncommitted_point: None, ..self.clone()
             });
@@ -456,11 +468,19 @@ impl LinearElementEditor {
             } else { Some(vec![clicked as usize]) }
         } else { None };
         let other_initial = if next_selected.as_ref().is_some_and(|s| s.contains(&0)) { binding_of(&element, StartOrEnd::End) } else { binding_of(&element, StartOrEnd::Start) };
+        // the shapes enclosing a dragged elbow arrow end (upstream 4a12effe9)
+        let last = pts(&element).len() as isize - 1;
+        let elbow_drag_enclosing_ids = match target {
+            Some(t) if element.is_elbow_arrow() && (clicked == 0 || clicked == last) => crate::collision::get_elbow_drag_enclosing_ids(
+                t, binding_of(&element, if clicked == 0 { StartOrEnd::Start } else { StartOrEnd::End }), scene.elements_including_deleted(), scene, ctx.zoom),
+            _ => None,
+        };
         ret.linear_element_editor = Some(LinearElementEditor {
             initial_state: InitialState {
                 prev_selected_points_indices: self.selected_points_indices.clone(), last_clicked_point: clicked, origin: Some(pointer),
                 segment_midpoint: SegmentMidpoint { value: segment_midpoint, index: segment_midpoint_index, added: false },
                 arrow_start_is_inside: ctx.arrow_start_is_inside(), alt_focus_point: None, arrow_other_endpoint_initial_binding: other_initial.cloned(),
+                elbow_drag_enclosing_ids,
             },
             selected_points_indices: next_selected,
             pointer_offset: match target { Some(t) => [pointer[0] - t[0], pointer[1] - t[1]], None => grab.unwrap_or([0., 0.]) },
@@ -853,7 +873,14 @@ fn move_arrow_above_bindable(arrow_id: &str, hovered_id: &str, scene: &mut Scene
 }
 
 /// The binding updates and suggested binding of a point drag.
-struct DragUpdates { start_binding: Option<Option<FixedPointBinding>>, end_binding: Option<Option<FixedPointBinding>>, suggested_binding: Option<SuggestedBinding> }
+struct DragUpdates {
+    start_binding: Option<Option<FixedPointBinding>>,
+    end_binding: Option<Option<FixedPointBinding>>,
+    suggested_binding: Option<SuggestedBinding>,
+    /// Elbow arrows are only bound on drop, so the routing is told whether
+    /// the dragged end binds inside instead (start, end).
+    inside: (Option<bool>, Option<bool>),
+}
 
 /// `pointDraggingUpdates`: where the dragged points go, with the bindings
 /// they make or break and the bound ends they move.
@@ -875,12 +902,17 @@ fn point_dragging_updates(selected: &[usize], dx: f64, dy: f64, pointer: Point, 
     let (start, end) = get_binding_strategy_for_dragging_binding_element_endpoints(element, &naive, pointer, scene, scene.elements_including_deleted(), &bctx, &opts);
     let pointer_at = [pointer[0] - editor.pointer_offset[0], pointer[1] - editor.pointer_offset[1]];
     let suggest = |id: &str, elbowed: bool, snap: bool| scene.get_element(id).map(|b| SuggestedBinding {
-        element: id.into(), mid_point: if snap { get_snap_outline_mid_point(pointer_at, b, scene, ctx.zoom, elbowed) } else { None },
+        element: id.into(), mid_point: if snap { get_snap_outline_mid_point(pointer_at, b, scene, ctx.zoom, elbowed) } else { None }, inside: false,
     });
     if element.is_elbow_arrow() {
-        let el = if sd { start.element() } else if ed { end.element() } else { None };
-        let sb = el.and_then(|id| suggest(id, true, ctx.is_midpoint_snapping_enabled));
-        return (naive, Some(DragUpdates { start_binding: None, end_binding: None, suggested_binding: sb }), el.map(String::from));
+        let dragged = if sd { Some(&start) } else if ed { Some(&end) } else { None };
+        let el = dragged.and_then(|s| s.element());
+        let is_inside = dragged.is_some_and(|s| s.mode() == Some(BindMode::Inside));
+        let sb = el.and_then(|id| suggest(id, true, ctx.is_midpoint_snapping_enabled && !is_inside)).map(|b| SuggestedBinding { inside: is_inside, ..b });
+        // (and whether a start bound inside for now went back to orbiting once
+        // the end left its shape, upstream 4a12effe9)
+        let inside = if sd { (Some(is_inside), None) } else if ed { (if start.mode() == Some(BindMode::Orbit) { Some(false) } else { None }, Some(is_inside)) } else { (None, None) };
+        return (naive, Some(DragUpdates { start_binding: None, end_binding: None, suggested_binding: sb, inside }), el.map(String::from));
     }
     // neither end dragged: the bound ends follow their bindings
     if !sd && !ed {
@@ -895,7 +927,7 @@ fn point_dragging_updates(selected: &[usize], dx: f64, dy: f64, pointer: Point, 
         return (positions, None, None);
     }
     if sd == ed { return (naive, None, None); }
-    let mut u = DragUpdates { start_binding: None, end_binding: None, suggested_binding: None };
+    let mut u = DragUpdates { start_binding: None, end_binding: None, suggested_binding: None, inside: (None, None) };
     for (s, strat, dragged) in [(StartOrEnd::Start, &start, sd), (StartOrEnd::End, &end, ed)] {
         let set: Option<Option<FixedPointBinding>> = match strat {
             BindingStrategy::Unbind => Some(None),
@@ -1056,11 +1088,22 @@ pub struct FinalizeElement {
 /// select.
 pub fn finalize_element(id: &str, editor: Option<&LinearElementEditor>, f: &FinalizeElement, scene: &mut Scene, ctx: &LinearCtx) -> (bool, Option<LinearElementEditor>) {
     let mut should_commit = true;
+    let mut discard = false;
     let Some(element) = live(scene, id).cloned() else { return (true, editor.cloned()) };
     // pen and mouse have hover
     if let Some(ed) = editor && f.multi_element && !element.is_freedraw() && !f.touch {
         let p = pts(&element);
-        if ed.last_committed_point.is_none_or(|c| p.last() != Some(&c)) {
+        let end_is_uncommitted = ed.last_committed_point.is_none_or(|c| p.last() != Some(&c));
+        if end_is_uncommitted && element.is_elbow_arrow() {
+            // elbow arrows are placed by their start and end only, the points
+            // after the start being the route to the end: dropping the
+            // uncommitted end discards the arrow, as other arrows are when
+            // only their start is placed; only the start is bound by then
+            // (upstream a0d99e719)
+            should_commit = false;
+            crate::binding::unbind_binding_element(id, StartOrEnd::Start, scene);
+            discard = true;
+        } else if end_is_uncommitted {
             should_commit = false;
             let np = p[..p.len().saturating_sub(1)].to_vec();
             scene.mutate_element(id, true, |e| if let Some(q) = e.points_mut() { *q = np.clone() });
@@ -1076,7 +1119,7 @@ pub fn finalize_element(id: &str, editor: Option<&LinearElementEditor>, f: &Fina
         }
     }
     let e = scene.get_element(id).unwrap().clone();
-    if is_invisibly_small_element(&e) { scene.mutate_element(id, true, |e| e.is_deleted = true); }
+    if discard || is_invisibly_small_element(&e) { scene.mutate_element(id, true, |e| e.is_deleted = true); }
     if e.is_linear() || e.is_freedraw() {
         // a multi-point line closing the loop ends on its first point, so it
         // stays closed at any scale

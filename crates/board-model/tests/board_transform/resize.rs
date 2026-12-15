@@ -37,6 +37,7 @@ use board_model::resize::*;
 use board_model::scene::Scene;
 use board_model::text::*;
 use board_model::text_measure::*;
+use board_model::binding::get_global_fixed_points;
 use board_model::types::*;
 use board_model::utils::{ElementsMap, get_size_from_points};
 use std::f64::consts::PI;
@@ -440,6 +441,56 @@ fn elbow_fixed_point_flips_on_negative_resize_of_group_selection() {
     let f = start_fixed(&s);
     close(f[0], -0.06, 2);
     close(f[1], 0.25, 2);
+}
+
+/// An elbow arrow bound from `s` to `e` and listed before them (upstream's
+/// `API.setElements([arrow, start, end])`), so a multi-element transform that
+/// doesn't take arrows last routes it to where the shapes were. The tests pass
+/// the ids in scene order, as a selection gives them: in another order they
+/// pass without the fix.
+fn elbow_between(sc: &mut Scene) {
+    let mut a = new_arrow_element(opts("a", 105., 50., 190., 200.), vec![[0., 0.], [190., 200.]], None, Some(Arrowhead::Arrow), true, None);
+    if let Some(l) = a.linear_mut() {
+        l.start_binding = Some(FixedPointBinding { element_id: "s".into(), fixed_point: [1.05, 0.5], mode: BindMode::Orbit });
+        l.end_binding = Some(FixedPointBinding { element_id: "e".into(), fixed_point: [-0.05, 0.5], mode: BindMode::Orbit });
+    }
+    sc.insert_element(a);
+    ui_shape(sc, ElementType::Rectangle, "s", 0., 0., 100., 100.);
+    ui_shape(sc, ElementType::Rectangle, "e", 300., 200., 100., 100.);
+    for id in ["s", "e"] { sc.mutate_element(id, true, |e| e.bound_elements = Some(vec![BoundElement { id: "a".into(), kind: BoundType::Arrow }])); }
+}
+fn ends_on_their_bindings(sc: &Scene) {
+    let a = get(sc, "a");
+    let [start, end] = get_global_fixed_points(a, sc);
+    let pts = a.points().unwrap();
+    let (first, last) = (pts[0], pts[pts.len() - 1]);
+    close(a.x + first[0], start[0], 2);
+    close(a.y + first[1], start[1], 2);
+    close(a.x + last[0], end[0], 2);
+    close(a.y + last[1], end[1], 2);
+}
+
+/// resize.test.tsx (upstream 55f85911b): "routes an elbow arrow to the resized
+/// elements above it".
+#[test]
+fn elbow_arrow_follows_resized_elements_above_it() {
+    setup();
+    let mut sc = Scene::default();
+    elbow_between(&mut sc);
+    transform(&mut sc, &["a", "s", "e"], HandleType::Se, [-100., -80.], NONE, &Elbow);
+    ends_on_their_bindings(&sc);
+}
+
+/// resize.test.tsx (upstream 55f85911b): "routes an elbow arrow to the rotated
+/// elements above it".
+#[test]
+fn elbow_arrow_follows_rotated_elements_above_it() {
+    setup();
+    let mut sc = Scene::default();
+    elbow_between(&mut sc);
+    transform(&mut sc, &["a", "s", "e"], HandleType::Rotation, [200., 200.], NONE, &Elbow);
+    assert!(get(&sc, "s").angle != 0.);
+    ends_on_their_bindings(&sc);
 }
 
 // ---------------------------------------------------------------------------

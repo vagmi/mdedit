@@ -103,7 +103,8 @@ fn element(e: &Element) -> J {
     ];
     if let Some(c) = &e.custom_data { o.push(("customData", value(c))); }
     match &e.kind {
-        Kind::Selection | Kind::Rectangle | Kind::Diamond | Kind::Ellipse | Kind::Embeddable | Kind::Iframe => {}
+        Kind::Selection | Kind::Rectangle | Kind::Diamond | Kind::Embeddable | Kind::Iframe => {}
+        Kind::Ellipse { arc } => o.push(("arc", value(&crate::ellipse_arc::ellipse_arc_value(*arc)))),
         Kind::StickyNote { base_height } => o.push(("baseHeight", num(*base_height))),
         Kind::Image(i) => {
             o.push(("fileId", opt_s(&i.file_id)));
@@ -114,7 +115,7 @@ fn element(e: &Element) -> J {
         }
         Kind::Frame { name } | Kind::MagicFrame { name } => o.push(("name", opt_s(name))),
         Kind::Text(t) => {
-            o.extend([("fontSize", num(t.font_size)), ("fontFamily", J::Int(t.font_family as i64)), ("baseFontSize", opt_n(t.base_font_size)),
+            o.extend([("fontSize", num(t.font_size)), ("fontFamily", value(&crate::custom_fonts::font_family_value(t.font_family))), ("baseFontSize", opt_n(t.base_font_size)),
                 ("text", s(&t.text)), ("textAlign", s(t.text_align.as_str())), ("verticalAlign", s(t.vertical_align.as_str())),
                 ("containerId", opt_s(&t.container_id)), ("originalText", s(&t.original_text)), ("autoResize", J::Bool(t.auto_resize)),
                 ("lineHeight", num(t.line_height))]);

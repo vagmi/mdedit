@@ -531,4 +531,100 @@ mod board {
         close(side[0], 50., 1); close(side[1], 75., 1);
         let _ = m.get_element("r");
     }
+
+    // binding.test.tsx "rebinding an arrow end to another element" (upstream
+    // a0d99e719): `applyBinding` keeps both sides in step.
+    fn rebinding_setup(elbowed: bool) -> Scene {
+        setup();
+        let a = if elbowed { elbow("arrow", 0., 50., vec![[0., 0.], [195., 0.]]) } else { arrow("arrow", 0., 50., vec![[0., 0.], [195., 0.]]) };
+        Scene::new(vec![rect("a", 200., 0., 100., 100.), rect("b", 200., 300., 100., 100.), a])
+    }
+    fn listed(s: &Scene, id: &str) -> Vec<String> { get(s, id).bound_elements.iter().flatten().map(|b| b.id.clone()).collect() }
+
+    #[test]
+    fn rebinding_an_end_drops_the_arrow_from_the_element_it_was_bound_to() {
+        for elbowed in [false, true] {
+            let mut s = rebinding_setup(elbowed);
+            bind_binding_element("arrow", "a", BindMode::Orbit, StartOrEnd::End, &mut s, 1., None, true, true);
+            assert_eq!(listed(&s, "a"), ["arrow"]);
+            bind_binding_element("arrow", "b", BindMode::Orbit, StartOrEnd::End, &mut s, 1., None, true, true);
+            assert_eq!(end(&s, "arrow").map(|b| b.element_id), Some("b".to_string()), "elbowed: {elbowed}");
+            assert!(listed(&s, "a").is_empty(), "elbowed: {elbowed}");
+            assert_eq!(listed(&s, "b"), ["arrow"]);
+        }
+    }
+
+    #[test]
+    fn rebinding_an_end_keeps_the_arrow_on_the_element_its_other_end_is_bound_to() {
+        for elbowed in [false, true] {
+            let mut s = rebinding_setup(elbowed);
+            bind_binding_element("arrow", "a", BindMode::Orbit, StartOrEnd::Start, &mut s, 1., None, true, true);
+            bind_binding_element("arrow", "a", BindMode::Orbit, StartOrEnd::End, &mut s, 1., None, true, true);
+            assert_eq!(listed(&s, "a"), ["arrow"]);
+            bind_binding_element("arrow", "b", BindMode::Orbit, StartOrEnd::End, &mut s, 1., None, true, true);
+            assert_eq!((start(&s, "arrow").map(|b| b.element_id), end(&s, "arrow").map(|b| b.element_id)), (Some("a".to_string()), Some("b".to_string())));
+            assert_eq!(listed(&s, "a"), ["arrow"], "elbowed: {elbowed}");
+            assert_eq!(listed(&s, "b"), ["arrow"]);
+        }
+    }
+
+    // elbowArrow.test.tsx "changing the arrow type of an inside bound arrow"
+    // (upstream a0d99e719): a straight arrow from the canvas into `rect`, its
+    // end bound inside at [0.54, 0.35].
+    fn inside_bound(elbowed: bool) -> (Vec<Element>, board_model::app_state::AppState) {
+        setup();
+        let mut r = rect("rect", 200., 0., 100., 100.);
+        r.bound_elements = Some(vec![BoundElement { id: "arrow".into(), kind: BoundType::Arrow }]);
+        let mut a = if elbowed { elbow("arrow", 0., 50., vec![[0., 0.], [127., 0.], [127., -15.], [254., -15.]]) } else { arrow("arrow", 0., 50., vec![[0., 0.], [254., -15.]]) };
+        a.linear_mut().unwrap().end_binding = Some(FixedPointBinding { element_id: "rect".into(), mode: BindMode::Inside, fixed_point: [0.54, 0.35] });
+        let mut app = board_model::app_state::AppState::default();
+        app.selected_element_ids = ["arrow".to_string()].into();
+        (vec![r, a], app)
+    }
+    fn keeps_the_inside_anchor(els: &[Element]) {
+        let a = els.iter().find(|e| e.id == "arrow").unwrap();
+        let b = a.linear().unwrap().end_binding.clone().unwrap();
+        assert_eq!((b.element_id.as_str(), b.mode), ("rect", BindMode::Inside));
+        close(b.fixed_point[0], 0.54, 2);
+        close(b.fixed_point[1], 0.35, 2);
+        let p = a.points().unwrap();
+        let end = p[p.len() - 1];
+        close(a.x + end[0], 254., 1);
+        close(a.y + end[1], 35., 1);
+    }
+
+    #[test]
+    fn changing_to_elbow_keeps_the_inside_anchor() {
+        use board_model::actions::action_change_arrow_type;
+        use board_model::app_state::ArrowType;
+        let (els, app) = inside_bound(false);
+        let r = action_change_arrow_type(&els, &app, ArrowType::Elbow);
+        let els = r.elements.unwrap();
+        let a = els.iter().find(|e| e.id == "arrow").unwrap();
+        assert!(a.is_elbow_arrow());
+        keeps_the_inside_anchor(&els);
+        assert!(board_model::elbow::validate_elbow_points(a.points().unwrap(), 1.));
+    }
+
+    #[test]
+    fn changing_from_elbow_keeps_the_inside_anchor() {
+        use board_model::actions::action_change_arrow_type;
+        use board_model::app_state::ArrowType;
+        let (els, app) = inside_bound(true);
+        let r = action_change_arrow_type(&els, &app, ArrowType::Sharp);
+        let els = r.elements.unwrap();
+        assert!(!els.iter().find(|e| e.id == "arrow").unwrap().is_elbow_arrow());
+        keeps_the_inside_anchor(&els);
+    }
+
+    #[test]
+    fn changing_to_round_keeps_the_inside_anchor() {
+        use board_model::actions::action_change_arrow_type;
+        use board_model::app_state::ArrowType;
+        let (els, app) = inside_bound(false);
+        let r = action_change_arrow_type(&els, &app, ArrowType::Round);
+        let els = r.elements.unwrap();
+        assert!(els.iter().find(|e| e.id == "arrow").unwrap().roundness.is_some());
+        keeps_the_inside_anchor(&els);
+    }
 }

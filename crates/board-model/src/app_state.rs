@@ -147,6 +147,10 @@ pub struct AppState {
     pub current_item_end_arrowhead: Option<Arrowhead>,
     pub current_item_roundness: StrokeRoundness,
     pub current_item_arrow_type: ArrowType,
+    /// `splitOnPaste`: multiline text is pasted split into a text element per
+    /// line (set from the toast shown after such a paste; upstream b55c9ee92,
+    /// dabd83c4a). Kept with the app state, not in files.
+    pub split_on_paste: bool,
     // selection and editing
     pub selected_element_ids: BTreeSet<String>,
     pub previous_selected_element_ids: BTreeSet<String>,
@@ -228,6 +232,7 @@ impl Default for AppState {
             current_item_end_arrowhead: Some(Arrowhead::Arrow),
             current_item_roundness: StrokeRoundness::Round,
             current_item_arrow_type: ArrowType::Round,
+            split_on_paste: false,
             selected_element_ids: BTreeSet::new(),
             previous_selected_element_ids: BTreeSet::new(),
             selected_group_ids: BTreeMap::new(),

@@ -51,7 +51,7 @@ impl OpSet {
 
 /// `Drawable.shape`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ShapeKind { Line, Rectangle, Ellipse, Circle, LinearPath, Arc, Curve, Polygon, Path }
+pub enum ShapeKind { Line, Rectangle, Ellipse, Circle, LinearPath, Arc, Curve, Polygon, Path, EllipseArc }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drawable { pub shape: ShapeKind, pub sets: Vec<OpSet>, pub options: Options }
@@ -116,12 +116,18 @@ impl Options {
 /// `math.js` `Random` (Park–Miller with `Math.imul`), created lazily as
 /// rough.js does on the first draw from an options object.
 #[derive(Clone, Debug)]
-pub struct Random { seed: i64, state: Option<i32>, math: u32 }
+pub struct Random { seed: i64, state: Option<i32>, math: u32, created: bool }
 
 impl Random {
-    pub fn new(seed: i64) -> Random { Random { seed, state: None, math: seed as u32 } }
+    pub fn new(seed: i64) -> Random { Random { seed, state: None, math: seed as u32, created: false } }
+    /// A randomizer that exists before its first draw, as @excalidraw/sloppy's
+    /// `withStream` makes one (`randomizer: new Random(seed)`).
+    pub fn created(seed: i64) -> Random { Random { created: true, ..Random::new(seed) } }
+    /// Continues `other`'s `Math.random()` stand-in: there is one
+    /// `Math.random` however many randomizers a drawable has.
+    pub fn continue_math_from(&mut self, other: &Random) { self.math = other.math; }
     /// Whether `o.randomizer` exists yet.
-    pub fn started(&self) -> bool { self.state.is_some() }
+    pub fn started(&self) -> bool { self.created || self.state.is_some() }
     /// `Random.next()`: in [0, 1).
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> f64 {

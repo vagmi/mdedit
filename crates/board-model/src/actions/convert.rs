@@ -190,7 +190,7 @@ pub fn convert_element_types(elements: &[Element], a: &AppState, conversion_type
                 for id in &ids {
                     let Some(e) = scene.get_element(id).cloned() else { continue };
                     if e.is_bindable(false) {
-                        reanchor_bindings_to_outline(id, &mut scene, a.zoom);
+                        reanchor_bindings_to_outline(id, &mut scene, a.zoom, false);
                         update_bindings(id, &mut scene, &ctx, None);
                     }
                     let Some(text_id) = get_bound_text_element(&e, &scene).map(|t| t.id.clone()) else { continue };

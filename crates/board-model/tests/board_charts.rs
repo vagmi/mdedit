@@ -48,6 +48,31 @@ mod board {
         assert_eq!(r.series, vec![ser("value", &[61., -60., 85., -67., 54., 95.])]);
     }
 
+    // charts.test.tsx (upstream c22fb7990): quoted CSV cells.
+    #[test]
+    fn parses_quoted_csv_cells_containing_commas_and_quotes() {
+        let r = try_parse_spreadsheet("App or package,LOC,SLOC\nexcalidraw-app,\"8,456\",\"7,134\"\npackages/utils,452,358\n\"Scripts, \"\"rules\"\", and other source\",\"4,680\",\"3,675\"");
+        assert_eq!(r, Ok(sheet("App or package", &["excalidraw-app", "packages/utils", "Scripts, \"rules\", and other source"],
+            vec![ser("LOC", &[8456., 452., 4680.]), ser("SLOC", &[7134., 358., 3675.])])));
+    }
+
+    #[test]
+    fn parses_quoted_multi_line_cells_copied_from_a_spreadsheet() {
+        let r = try_parse_spreadsheet("Label\tValue\n\"first\nline\"\t10\nB\t20");
+        assert_eq!(r, Ok(sheet("Value", &["first\nline", "B"], vec![ser("Value", &[10., 20.])])));
+    }
+
+    #[test]
+    fn doesnt_split_by_commas_when_a_quoted_cell_ends_at_a_semicolon() {
+        let r = try_parse_spreadsheet("Region;Revenue, USD\n\"West, retail\";1,200\nEast;2,300");
+        assert_eq!(r, Ok(sheet("Revenue, USD", &["West, retail", "East"], vec![ser("Revenue, USD", &[1200., 2300.])])));
+    }
+
+    #[test]
+    fn doesnt_accept_a_value_with_an_unclosed_quote() {
+        assert_eq!(try_parse_spreadsheet("Label,Value\nA,1\nB,\"2"), Err("Value is not numeric"));
+    }
+
     #[test]
     fn first_column_labels_when_both_numbers() {
         let r = try_parse_cells(&cells(&[&["time", "value"], &["01", "61"], &["02", "-60"], &["03", "85"], &["04", "-67"], &["05", "54"], &["06", "95"]])).unwrap();

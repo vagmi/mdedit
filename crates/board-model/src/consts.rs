@@ -7,6 +7,9 @@ use std::f64::consts::PI;
 pub const TEXT_AUTOWRAP_THRESHOLD: f64 = 36.;
 pub const TEXT_VIEWPORT_PADDING: f64 = 20.;
 pub const TEXT_MAX_WRAP_WIDTH: f64 = 800.;
+/// ...up to this width, in scene units, when zoomed out: below 100% zoom,
+/// `TEXT_MAX_WRAP_WIDTH` counts on screen (upstream 9e9621b87).
+pub const TEXT_MAX_WRAP_WIDTH_ZOOMED_OUT: f64 = 2000.;
 pub const DRAGGING_THRESHOLD: f64 = 10.;
 pub const MINIMUM_ARROW_SIZE: f64 = 20.;
 pub const LINE_CONFIRM_THRESHOLD: f64 = 8.;

@@ -1,5 +1,6 @@
 //! W (wrap / unwrap) and Tab (switch the shape type): upstream Excalidraw
-//! tests @ 3a317b5 translated with their inputs and expected values.
+//! tests translated with their inputs and expected values (wrap.test.tsx @
+//! 0d9da45; the convertElementType tests @ 3a317b5).
 //! - excalidraw/tests/wrap.test.tsx: all, through `action_toggle_wrap`. A
 //!   key press is one toggle, its result applied; every change of the
 //!   selection goes through `WrapMemory::observe`, as the app's commits do.
@@ -139,22 +140,41 @@ mod board {
         assert_eq!((c.stroke_color.as_str(), c.background_color.as_str(), c.stroke_style), (BLUE, "transparent", StrokeStyle::Solid));
     }
 
+    /// `wrapAndUnwrapText`: wraps a text in a new container and unwraps it
+    /// again, removing the container; the container's id and where it was.
+    fn wrap_and_unwrap_text(mut els: Vec<Element>) -> (H, String, f64, f64) {
+        els.push(text("text", 0., 0., "test", |_, _| {}));
+        let mut h = H::new(els);
+        h.select(&["text"]);
+        h.w();
+        let cid = h.container("text").unwrap();
+        let (x, y) = (h.get(&cid).x, h.get(&cid).y);
+        h.w();
+        assert!(h.get(&cid).is_deleted);
+        (h, cid, x, y)
+    }
+    fn sorted(mut v: Vec<String>) -> Vec<String> { v.sort(); v }
+
     #[test]
     fn wraps_texts_keeping_labeled_containers_selected_to_unwrap_next() {
         let [r, l] = labeled(ElementType::Rectangle, "rect", None);
-        let mut h = H::new(vec![r, l, text("text", 300., 0., "text", |_, _| {})]);
+        let mut h = H::new(vec![r, l, text("text", 300., 0., "test", |_, _| {})]);
         h.select(&["rect", "text"]);
         h.w();
         let cid = h.container("text").unwrap();
-        let mut want = vec![cid.clone(), "rect".to_string()];
-        want.sort();
-        assert_eq!(h.selected(), want);
+        assert_eq!(h.selected(), sorted(vec![cid.clone(), "rect".into()]));
         h.w();
-        assert!(h.get("rect").is_deleted);
+        // only the container it made is removed
         assert!(h.get(&cid).is_deleted);
+        assert!(!h.get("rect").is_deleted);
         assert_eq!(h.container("rect-label"), None);
         assert_eq!(h.container("text"), None);
-        assert_eq!(h.selected(), ["rect-label", "text"]);
+        assert_eq!(h.selected(), ["rect", "rect-label", "text"]);
+        h.w();
+        assert!(!h.get(&cid).is_deleted);
+        assert_eq!(h.container("text"), Some(cid.clone()));
+        assert_eq!(h.container("rect-label").as_deref(), Some("rect"));
+        assert_eq!(h.selected(), sorted(vec![cid, "rect".into()]));
     }
 
     #[test]
@@ -173,39 +193,48 @@ mod board {
     }
 
     #[test]
-    fn brings_back_the_unwrapped_containers_arrows_included() {
-        let [d, l] = labeled(ElementType::Diamond, "diamond", bound(&[("diamond-label", BoundType::Text), ("arrow", BoundType::Arrow)]));
-        let mut a = arrow("arrow", 100., 400., vec![[0., 0.], [0., -300.]]);
-        let end = FixedPointBinding { element_id: "diamond".into(), fixed_point: [0.5, 1.], mode: BindMode::Orbit };
-        a.linear_mut().unwrap().end_binding = Some(end.clone());
-        let mut h = H::new(vec![d, l, a]);
-        h.select(&["diamond"]);
+    fn brings_back_the_container_it_made_and_removed_arrows_included() {
+        let mut t = text("text", 0., 0., "test", |_, _| {});
+        t.bound_elements = bound(&[("arrow", BoundType::Arrow)]);
+        let mut a = arrow("arrow", 50., 400., vec![[0., 0.], [0., -300.]]);
+        a.linear_mut().unwrap().end_binding = Some(FixedPointBinding { element_id: "text".into(), fixed_point: [0.5, 1.], mode: BindMode::Orbit });
+        let mut h = H::new(vec![t, a]);
+        h.select(&["text"]);
         h.w();
-        assert!(h.get("diamond").is_deleted);
-        assert_eq!(h.get("arrow").linear().unwrap().end_binding.as_ref().map(|b| b.element_id.as_str()), Some("diamond-label"));
-        assert_eq!(h.get("diamond-label").bound_elements, bound(&[("arrow", BoundType::Arrow)]));
-        assert_eq!(h.selected(), ["diamond-label"]);
+        let cid = h.container("text").unwrap();
+        let end = FixedPointBinding { element_id: cid.clone(), fixed_point: [0.5, 1.], mode: BindMode::Orbit };
+        assert_eq!(h.get("arrow").linear().unwrap().end_binding, Some(end.clone()));
         h.w();
-        assert!(!h.get("diamond").is_deleted);
-        assert_eq!(h.container("diamond-label").as_deref(), Some("diamond"));
+        assert!(h.get(&cid).is_deleted);
+        assert_eq!(h.get("arrow").linear().unwrap().end_binding.as_ref().map(|b| b.element_id.as_str()), Some("text"));
+        assert_eq!(h.get("text").bound_elements, bound(&[("arrow", BoundType::Arrow)]));
+        assert_eq!(h.selected(), ["text"]);
+        h.w();
+        assert!(!h.get(&cid).is_deleted);
+        assert_eq!(h.container("text"), Some(cid.clone()));
         assert_eq!(h.get("arrow").linear().unwrap().end_binding, Some(end));
-        assert_eq!(h.get("diamond").bound_elements, bound(&[("diamond-label", BoundType::Text), ("arrow", BoundType::Arrow)]));
-        assert_eq!(h.get("diamond-label").bound_elements, None);
-        assert_eq!(h.selected(), ["diamond"]);
+        assert_eq!(h.get(&cid).bound_elements, bound(&[("text", BoundType::Text), ("arrow", BoundType::Arrow)]));
+        assert_eq!(h.get("text").bound_elements, None);
+        assert_eq!(h.selected(), [cid]);
     }
 
     #[test]
-    fn brings_back_an_unwrapped_arrow() {
-        let [a, l] = labeled_arrow();
-        let mut h = H::new(vec![a, l]);
-        h.select(&["arrow"]);
+    fn unbinds_the_texts_of_other_containers_keeping_both_selected() {
+        let [r, mut l] = labeled(ElementType::Rectangle, "rect", None);
+        if let Some(t) = l.text_mut() { t.text_align = TextAlign::Left; }
+        let [a, al] = labeled_arrow();
+        let mut h = H::new(vec![r, l, a, al]);
+        h.select(&["rect", "arrow"]);
         h.w();
-        assert!(h.get("arrow").is_deleted);
-        assert_eq!(h.selected(), ["label"]);
+        assert!(!h.els.iter().any(|e| e.is_deleted));
+        assert_eq!(h.container("rect-label"), None);
+        assert_eq!(h.container("label"), None);
+        assert_eq!(h.selected(), sorted(vec!["rect".into(), "rect-label".into(), "arrow".into(), "label".into()]));
         h.w();
-        assert!(!h.get("arrow").is_deleted);
+        // back as they sat in their containers
+        assert_eq!((h.container("rect-label").as_deref(), h.text("rect-label").text_align), (Some("rect"), TextAlign::Left));
         assert_eq!(h.container("label").as_deref(), Some("arrow"));
-        assert_eq!(h.selected(), ["arrow"]);
+        assert_eq!(h.selected(), sorted(vec!["rect".into(), "arrow".into()]));
     }
 
     #[test]
@@ -219,7 +248,7 @@ mod board {
     }
 
     #[test]
-    fn brings_a_note_back_with_the_labels_font_size_and_color() {
+    fn binds_a_notes_label_back_with_its_new_font_size_and_color() {
         let mut h = H::new(vec![shape(ElementType::StickyNote, "note", 0., 0., 200., 200.), text("text", 0., 0., "note", |_, _| {})]);
         h.select(&["note", "text"]);
         h.w();
@@ -237,77 +266,65 @@ mod board {
     }
 
     #[test]
+    fn forgets_the_container_it_made_once_the_selection_changed() {
+        let mut h = H::new(vec![text("text", 0., 0., "test", |_, _| {})]);
+        h.select(&["text"]);
+        h.w();
+        let cid = h.container("text").unwrap();
+        h.select(&[]);
+        h.select(&[&cid]);
+        h.w();
+        // kept, as any other container
+        assert!(!h.get(&cid).is_deleted);
+        assert_eq!(h.container("text"), None);
+        assert_eq!(h.selected(), sorted(vec![cid, "text".into()]));
+    }
+
+    #[test]
     fn wraps_in_a_new_container_once_the_selection_changed() {
-        let [d, l] = labeled(ElementType::Diamond, "diamond", None);
-        let mut h = H::new(vec![d, l]);
-        h.select(&["diamond"]);
+        let mut h = H::new(vec![text("text", 0., 0., "test", |_, _| {})]);
+        h.select(&["text"]);
+        h.w();
+        let cid = h.container("text").unwrap();
         h.w();
         h.select(&[]);
-        h.select(&["diamond-label"]);
+        h.select(&["text"]);
         h.w();
-        assert!(h.get("diamond").is_deleted);
-        let c = h.container("diamond-label").unwrap();
-        assert_eq!(h.get(&c).ty(), ElementType::Rectangle);
+        assert!(h.get(&cid).is_deleted);
+        assert_ne!(h.container("text"), Some(cid));
     }
 
     #[test]
     fn brings_the_container_back_where_its_text_was_moved() {
-        let [d, l] = labeled(ElementType::Diamond, "diamond", None);
-        let mut h = H::new(vec![d, l]);
-        h.select(&["diamond"]);
+        let (mut h, cid, x, y) = wrap_and_unwrap_text(vec![]);
+        h.drag("text", 100., 50., None);
         h.w();
-        h.drag("diamond-label", 100., 50., None);
-        h.w();
-        let d = h.get("diamond");
-        assert_eq!((d.is_deleted, d.x, d.y), (false, 100., 50.));
-        assert_eq!(h.container("diamond-label").as_deref(), Some("diamond"));
+        let c = h.get(&cid);
+        assert_eq!((c.is_deleted, c.x, c.y), (false, x + 100., y + 50.));
+        assert_eq!(h.container("text"), Some(cid));
     }
 
     #[test]
     fn doesnt_count_resizing_the_text_as_moving_it() {
-        let [r, l] = labeled(ElementType::Rectangle, "rect", None);
-        let mut h = H::new(vec![r, l]);
-        h.select(&["rect"]);
-        h.w();
+        let (mut h, cid, x, y) = wrap_and_unwrap_text(vec![]);
         let r = action_change_font_size(&h.els, &h.a, 36., M, &NO_BINDING_HOOKS);
         h.apply(r);
-        h.drag("rect-label", 100., 50., None);
+        h.drag("text", 100., 50., None);
         h.w();
-        assert!((h.get("rect").x - 100.).abs() < 0.5 && (h.get("rect").y - 50.).abs() < 0.5, "{:?}", (h.get("rect").x, h.get("rect").y));
+        let c = h.get(&cid);
+        assert!((c.x - (x + 100.)).abs() < 0.5 && (c.y - (y + 50.)).abs() < 0.5, "{:?}", (c.x, c.y));
     }
 
     #[test]
     fn brings_the_container_back_into_the_frame_its_text_was_moved_to() {
-        let [d, l] = labeled(ElementType::Diamond, "diamond", None);
         let frame = new_frame_element(opts("frame", 400., -100., 400., 400.), None);
-        let mut h = H::new(vec![frame, d, l]);
-        h.select(&["diamond"]);
+        let (mut h, cid, _, _) = wrap_and_unwrap_text(vec![frame]);
+        h.drag("text", 500., 0., Some("frame"));
         h.w();
-        h.drag("diamond-label", 500., 0., Some("frame"));
-        h.w();
-        assert_eq!(h.get("diamond").frame_id.as_deref(), Some("frame"));
+        assert_eq!(h.get(&cid).frame_id.as_deref(), Some("frame"));
         let ids: Vec<&str> = h.els.iter().map(|e| e.id.as_str()).collect();
         let at = |id: &str| ids.iter().position(|x| *x == id).unwrap();
-        assert_eq!(at("diamond"), at("diamond-label") - 1);
-    }
-
-    #[test]
-    fn leaves_an_arrow_connecting_elements_in_place() {
-        let mut r = shape(ElementType::Rectangle, "rect", 300., 0., 100., 100.);
-        r.bound_elements = bound(&[("arrow", BoundType::Arrow)]);
-        let mut a = arrow("arrow", 0., 50., vec![[0., 0.], [295., 0.]]);
-        a.linear_mut().unwrap().end_binding = Some(FixedPointBinding { element_id: "rect".into(), fixed_point: [0., 0.5], mode: BindMode::Orbit });
-        a.bound_elements = bound(&[("label", BoundType::Text)]);
-        let l = text("label", 120., 40., "label", |t, _| t.container_id = Some("arrow".into()));
-        let mut h = H::new(vec![r, a, l]);
-        h.select(&["arrow"]);
-        h.w();
-        h.drag("label", 100., 200., None);
-        h.w();
-        let a = h.get("arrow");
-        assert_eq!((a.is_deleted, a.x), (false, 0.));
-        assert_eq!(h.container("label").as_deref(), Some("arrow"));
-        assert_eq!(h.get("rect").bound_elements, bound(&[("arrow", BoundType::Arrow)]));
+        assert_eq!(at(&cid), at("text") - 1);
     }
 
     /// `createFrameWithChildren`.
@@ -382,6 +399,50 @@ mod board {
         h.w();
         let f = h.get(&h.get("img").frame_id.clone().unwrap());
         assert_eq!((f.x, f.y, f.width, f.height), (400., 100., 300., 200.));
+    }
+
+    #[test]
+    fn frames_the_deselected_elements_within_the_selection_below_the_rest() {
+        let r = |id: &str, x: f64, y: f64, w: f64, hh: f64| shape(ElementType::Rectangle, id, x, y, w, hh);
+        // reaching out of the selection by the frame's padding (near), and beyond it (far);
+        // within the padding, yet not overlapping the selection (beside)
+        let mut h = H::new(vec![r("selected", 0., 0., 300., 200.), r("far", 150., 150., 100., 67.), r("inside", 200., 50., 50., 50.), r("near", 20., 150., 100., 66.), r("beside", 305., 50., 10., 50.)]);
+        h.select(&["selected"]);
+        h.w();
+        let fid = h.get("selected").frame_id.clone().unwrap();
+        let f = h.get(&fid);
+        assert_eq!((f.x, f.y, f.width, f.height), (-16., -16., 332., 248.));
+        let ids: Vec<&str> = h.els.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, ["selected", "inside", "near", fid.as_str(), "far", "beside"]);
+        let framed: Vec<&str> = h.els.iter().filter_map(|e| e.frame_id.as_deref()).collect();
+        assert_eq!(framed, [fid.as_str(); 3]);
+    }
+
+    #[test]
+    fn frames_a_group_whole_along_with_its_locked_elements() {
+        let group: Vec<Element> = [50., 150.].iter().enumerate().map(|(i, x)| {
+            let mut e = shape(ElementType::Rectangle, &format!("g{i}"), *x, 50., 50., 50.);
+            e.group_ids = vec!["group".into()];
+            e.locked = i == 1;
+            e
+        }).collect();
+        let mut h = H::new([shape(ElementType::Rectangle, "selected", 0., 0., 300., 200.)].into_iter().chain(group).collect());
+        h.select(&["selected"]);
+        h.w();
+        let fid = h.get("selected").frame_id.clone();
+        assert!(fid.is_some());
+        assert_eq!((h.get("g0").frame_id.clone(), h.get("g1").frame_id.clone()), (fid.clone(), fid));
+    }
+
+    #[test]
+    fn frames_what_reaches_out_of_an_image_edge_to_edge_with_the_image() {
+        let mut h = H::new(vec![new_image_element(opts("image", 0., 0., 300., 200.), None, None, None, None), shape(ElementType::Rectangle, "mark", 250., 50., 60., 50.)]);
+        h.select(&["image"]);
+        h.w();
+        let fid = h.get("image").frame_id.clone().unwrap();
+        assert_eq!(h.get("mark").frame_id.as_deref(), Some(fid.as_str()));
+        let f = h.get(&fid);
+        assert_eq!((f.x, f.y, f.width, f.height), (0., 0., 300., 200.));
     }
 
     #[test]

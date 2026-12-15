@@ -5,10 +5,10 @@
 //! come from `binding.ts` for the binding hit tests.
 
 use super::bounds::*;
-use super::deconstruct::{deconstruct_diamond_element, deconstruct_linear_or_freedraw_element, deconstruct_rectanguloid_element};
+use super::deconstruct::{deconstruct_diamond_element, deconstruct_ellipse_arc_element, deconstruct_linear_or_freedraw_element, deconstruct_rectanguloid_element};
 use super::math::*;
 use super::shape::{get_freedraw_fill_polygon, get_freedraw_max_stroke_radius};
-use super::types::{Element, ElementType};
+use super::types::{BindMode, Element, ElementType, FixedPointBinding};
 use super::utils::{ElementsMap, has_background, is_path_a_loop, is_transparent};
 
 /// `shouldTestInside`: whether a point inside the outline hits the element.
@@ -131,6 +131,52 @@ fn get_binding_candidates<'a>(p: Point, elements: &'a [Element], map: &dyn Eleme
     out
 }
 
+/// `isPointInsideBindable`: inside the element, and not clipped away by the
+/// frame enclosing it (upstream 4a12effe9).
+pub fn is_point_inside_bindable(p: Point, e: &Element, map: &dyn ElementsMap) -> bool {
+    !is_point_clipped_by_enclosing_frame(e, p, map) && is_point_in_element(p, e, map)
+}
+
+/// `getEnclosingBindableElements`: every bindable non-frame element holding
+/// the point, front to back. Unlike `get_binding_candidates`, it doesn't stop
+/// at opaque shapes, so containers behind a filled child count too.
+fn get_enclosing_bindable_elements<'a>(p: Point, elements: &'a [Element], map: &dyn ElementsMap) -> Vec<&'a Element> {
+    let mut out = vec![];
+    let mut occluding_frame: Option<&str> = None;
+    for e in elements.iter().rev() {
+        if e.is_deleted { continue; }
+        if occluding_frame.is_some() && e.frame_id.as_deref() != occluding_frame { continue; }
+        if !e.is_bindable(true) { continue; }
+        if e.is_frame_like() {
+            if is_opaque_for_binding(e) && is_point_in_element(p, e, map) { occluding_frame = Some(&e.id); }
+            continue;
+        }
+        if !e.locked && is_point_inside_bindable(p, e, map) { out.push(e); }
+    }
+    out
+}
+
+/// `getElbowDragEnclosingIds` (upstream 4a12effe9): the shapes enclosing an
+/// elbow arrow end when a creation or end drag starts, which stay eligible
+/// for binding inside until it ends. None when nothing encloses it. Only the
+/// shape the gesture starts in (the end's bound shape, or for an unbound end
+/// the one the binding hit test picks there) and the shapes enclosing it
+/// count; an orbiting end sits in its shape's gap, outside it, so that shape
+/// doesn't. `elements` in z-order.
+pub fn get_elbow_drag_enclosing_ids(p: Point, dragged_binding: Option<&FixedPointBinding>, elements: &[Element], map: &dyn ElementsMap, zoom: f64) -> Option<Vec<String>> {
+    let candidates = get_enclosing_bindable_elements(p, elements, map);
+    // (nothing encloses the point: skip the hit test)
+    if candidates.is_empty() { return None; }
+    let start = match dragged_binding {
+        Some(b) => map.get_element(&b.element_id),
+        None => get_hovered_element_for_binding(p, elements, map, zoom),
+    }.filter(|e| e.is_bindable(true))?;
+    let enclosing: Vec<String> = candidates.into_iter().filter(|e| if e.id == start.id {
+        dragged_binding.is_none_or(|b| b.mode != BindMode::Orbit)
+    } else { is_bindable_element_inside_other_bindable(start, e, map) }).map(|e| e.id.clone()).collect();
+    (!enclosing.is_empty()).then_some(enclosing)
+}
+
 /// `getAllHoveredElementAtPoint`. `elements` in z-order (back to front).
 pub fn get_all_hovered_element_at_point<'a>(p: Point, elements: &'a [Element], map: &dyn ElementsMap, zoom: f64) -> Vec<&'a Element> {
     get_binding_candidates(p, elements, map, zoom).into_iter().map(|(e, _)| e).collect()
@@ -174,6 +220,21 @@ pub fn intersect_element_with_line_segment(e: &Element, map: &dyn ElementsMap, l
         ElementType::Ellipse => {
             let c = element_center_point(e, map, 0., 0.);
             let r = [point_rotate_rads(line[0], c, -e.angle), point_rotate_rads(line[1], c, -e.angle)];
+            if let Some(arc) = crate::ellipse_arc::arc_of(e).filter(|a| crate::ellipse_arc::is_partial_ellipse_arc(Some(*a))) {
+                // `intersectEllipseArcWithLineSegment` (upstream f50332d53): the
+                // two edges, and the ellipse where the arc runs (not the arc's
+                // cubics: a segment through the joint of two can miss both)
+                let (edges, _) = deconstruct_ellipse_arc_element(e, offset);
+                let mut out = vec![];
+                line_intersections(&edges, r, &mut out, c, e.angle, only_first);
+                if only_first && !out.is_empty() { return out; }
+                let (rx, ry) = (e.width / 2. + offset, e.height / 2. + offset);
+                for p in ellipse_segment_intercept_points(ellipse(c, rx, ry), r) {
+                    let angle = ((p[1] - c[1]) / ry).atan2((p[0] - c[0]) / rx);
+                    if crate::ellipse_arc::ellipse_arc_includes_angle(arc, angle, 1e-9) { out.push(point_rotate_rads(p, c, e.angle)); }
+                }
+                return out;
+            }
             ellipse_segment_intercept_points(ellipse(c, e.width / 2. + offset, e.height / 2. + offset), r).into_iter().map(|p| point_rotate_rads(p, c, e.angle)).collect()
         }
         ElementType::Line | ElementType::FreeDraw | ElementType::Arrow => {
@@ -224,6 +285,14 @@ pub fn is_point_on_element_outline(p: Point, e: &Element, map: &dyn ElementsMap,
 /// `isPointInElement`: strictly inside the outline.
 pub fn is_point_in_element(p: Point, e: &Element, map: &dyn ElementsMap) -> bool {
     if let Some(pts) = e.points() && !is_path_a_loop(pts, 1.) { return false; }
+    if let Some(arc) = crate::ellipse_arc::arc_of(e).filter(|a| crate::ellipse_arc::is_partial_ellipse_arc(Some(*a))) {
+        // not by counting crossings: the ray used for that runs from the
+        // centre, where the wedge's edges meet (upstream f50332d53)
+        let c = element_center_point(e, map, 0., 0.);
+        let [px, py] = point_rotate_rads(p, c, -e.angle);
+        let (x, y) = ((px - c[0]) / (e.width / 2.), (py - c[1]) / (e.height / 2.));
+        return x * x + y * y <= 1. && crate::ellipse_arc::ellipse_arc_includes_angle(arc, y.atan2(x), 0.);
+    }
     if e.is_freedraw() {
         // before the rotated-bounds check: the smoothed fill can bulge past
         // the points
@@ -277,6 +346,12 @@ pub fn distance_to_element(e: &Element, map: &dyn ElementsMap, p: Point) -> f64 
         }
         ElementType::Ellipse => {
             let c = element_center_point(e, map, 0., 0.);
+            if crate::ellipse_arc::is_ellipse_arc_element(e) {
+                // `distanceToOutline` over the wedge's outline (upstream f50332d53)
+                let r = point_rotate_rads(p, c, -e.angle);
+                let (lines, curves) = deconstruct_ellipse_arc_element(e, 0.);
+                return lines.iter().map(|s| distance_to_line_segment(r, *s)).chain(curves.iter().map(|k| curve_point_distance(*k, r, 1e-3))).fold(f64::INFINITY, min);
+            }
             ellipse_distance_from_point(point_rotate_rads(p, c, -e.angle), ellipse(c, e.width / 2., e.height / 2.))
         }
         ElementType::Line | ElementType::Arrow => {

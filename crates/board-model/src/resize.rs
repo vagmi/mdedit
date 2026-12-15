@@ -210,7 +210,11 @@ pub fn rotate_multiple_elements(original: &dyn ElementsMap, ids: &[String], stor
     let mut center_angle = 5. * std::f64::consts::PI / 2. + (py - center[1]).atan2(px - center[0]);
     if discrete { center_angle += SHIFT_LOCKING_ANGLE / 2.; center_angle -= center_angle % SHIFT_LOCKING_ANGLE; }
     let rotated: FxHashSet<String> = ids.iter().cloned().collect();
-    for id in ids {
+    // arrows last, so elbow arrows are routed after what they're bound to
+    // (upstream 55f85911b; a stable sort, as upstream's)
+    let mut arrows_last: Vec<&String> = ids.iter().collect();
+    arrows_last.sort_by_key(|id| store.get_element(id).is_some_and(|e| e.is_arrow()));
+    for id in arrows_last {
         let Some(element) = store.get_element(id).cloned() else { continue };
         if element.is_frame_like() { continue; }
         let [x1, y1, x2, y2, ..] = get_element_absolute_coords(&element, &*store, false);
@@ -565,6 +569,8 @@ pub fn resize_multiple_elements(ids: &[String], handle: HandleType, store: &mut 
         }
         updates.push((orig.id.clone(), u, bound_font));
     }
+    // arrows last (upstream 55f85911b)
+    updates.sort_by_key(|(id, ..)| original.get_element(id).is_some_and(|e| e.is_arrow()));
     let resized: FxHashSet<String> = updates.iter().map(|(id, ..)| id.clone()).collect();
     for (id, u, bound_font) in &updates {
         apply(store, id, u, hooks);

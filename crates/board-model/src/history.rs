@@ -1,10 +1,11 @@
-//! Incremental undo / redo. Port of Excalidraw @ 3a317b5
-//! `packages/element/src/delta.ts` (`Delta`, `AppStateDelta`, `ElementsDelta`),
-//! `packages/element/src/store.ts` (`Store`, `StoreSnapshot`, `StoreChange`,
-//! `StoreDelta`, increments), `packages/excalidraw/history.ts` (`History`,
-//! `HistoryDelta`) and the bound / bindable visitors of
-//! `packages/element/src/binding.ts` (`BoundElement`, `BindableElement`,
-//! `bindingProperties`) they use to keep bindings two-way.
+//! Incremental undo / redo. Port of Excalidraw @ 0d9da45 `packages/history`
+//! (`delta.ts`, `deltaBase.ts`: `Delta`, `AppStateDelta`, `ElementsDelta`;
+//! `store.ts`, `storeSnapshot.ts`: `Store`, `StoreSnapshot`, `StoreChange`,
+//! `StoreDelta`, increments; `history.ts`: `History`, `HistoryDelta`; moved
+//! there from `packages/element` and `packages/excalidraw` by 30a4c631a)
+//! and the bound / bindable visitors of `packages/element/src/binding.ts`
+//! (`BoundElement`, `BindableElement`, `bindingProperties`) they use to keep
+//! bindings two-way.
 //!
 //! Partials are JSON objects keyed by the upstream property names (what
 //! `json::element_to_value` writes), so the diffing, squashing and merging
@@ -153,7 +154,7 @@ fn default_kind(ty: ElementType) -> Kind {
         ElementType::Rectangle => Kind::Rectangle,
         ElementType::StickyNote => Kind::StickyNote { base_height: 0. },
         ElementType::Diamond => Kind::Diamond,
-        ElementType::Ellipse => Kind::Ellipse,
+        ElementType::Ellipse => Kind::Ellipse { arc: None },
         ElementType::Embeddable => Kind::Embeddable,
         ElementType::Iframe => Kind::Iframe,
         ElementType::Image => Kind::Image(ImageData { file_id: None, status: ImageStatus::Pending, scale: [1., 1.], crop: None }),
@@ -205,6 +206,7 @@ fn set_key(e: &mut Element, k: &str, v: &Value) {
         "customData" => e.custom_data = if v.is_null() { None } else { Some(v.clone()) },
         _ => match (&mut e.kind, k) {
             (Kind::StickyNote { base_height }, "baseHeight") => if let Some(n) = f(v) { *base_height = n },
+            (Kind::Ellipse { arc }, "arc") => *arc = crate::ellipse_arc::normalize_ellipse_arc_value(Some(v)),
             (Kind::Image(i), "fileId") => i.file_id = opt_str(v),
             (Kind::Image(i), "status") => if let Some(s) = v.as_str().and_then(ImageStatus::parse) { i.status = s },
             (Kind::Image(i), "scale") => if let Some(p) = pt(v) { i.scale = p },
@@ -960,7 +962,26 @@ impl ElementsDelta {
         order_by_fractional_index(&mut ordered);
         let moved: FxHashSet<String> = unordered.iter().zip(&ordered).filter(|(u, o)| u.id != o.id && changed.contains(&u.id)).map(|(u, _)| u.id.clone()).collect();
         if !moved.is_empty() { flags.visible = true; }
-        sync_moved_indices(&mut ordered, &moved);
+        // The elements keep the indices they were given, as other history
+        // entries refer to them. Of those sharing one, a single element keeps
+        // it: one that isn't changed, or else one that isn't deleted (a
+        // deleted one is given its own index again when restored). The rest
+        // get new ones. (upstream 82190fb28)
+        let rank = |e: &Element| if e.is_deleted { 0 } else if changed.contains(&e.id) { 1 } else { 2 };
+        let mut conflicting: FxHashSet<String> = FxHashSet::default();
+        let mut keeper = 0;
+        for i in 0..ordered.len() {
+            if ordered[i].index.as_deref().is_none_or(str::is_empty) {
+                // not all are ordered by their indices: all the moved get new ones
+                conflicting = moved.clone();
+                break;
+            }
+            if i == keeper || ordered[i].index != ordered[keeper].index { keeper = i; continue; }
+            let loser = if rank(&ordered[i]) > rank(&ordered[keeper]) { keeper } else { i };
+            if loser != i { keeper = i; }
+            conflicting.insert(ordered[loser].id.clone());
+        }
+        sync_moved_indices(&mut ordered, &conflicting);
         let by_id: FxHashMap<&str, &Rc<Element>> = unordered.iter().map(|e| (e.id.as_str(), e)).collect();
         let mut out = ElementMap::new();
         for e in ordered {

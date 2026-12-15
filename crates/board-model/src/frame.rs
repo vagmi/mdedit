@@ -67,7 +67,7 @@ fn frame_inner_bounds(frame: &Element, map: &dyn ElementsMap) -> Bounds {
 /// frames; frame-less elements or the frame's own children.
 pub fn get_elements_completely_in_frame<'a>(elements: &'a [Element], frame: &Element, map: &dyn ElementsMap) -> Vec<&'a Element> {
     let ignore = should_ignore_element_from_selection;
-    let q = OverlapQuery { bounds: frame_inner_bounds(frame, map), mode: BBoxMode::Contain, exclude_elements_in_frames: false, ignore: Some(&ignore), include_stroke: false };
+    let q = OverlapQuery { bounds: frame_inner_bounds(frame, map), mode: BBoxMode::Contain, exclude_elements_in_frames: false, ignore: Some(&ignore), include_stroke: false, by_visible_part: false };
     let picked = elements_overlapping_bbox(elements, map, &q);
     omit_groups_impl(&picked, &picked).into_iter()
         .filter(|e| (!e.is_frame_like() && e.frame_id.is_none()) || e.frame_id.as_deref() == Some(frame.id.as_str())).collect()

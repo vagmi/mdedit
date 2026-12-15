@@ -469,13 +469,25 @@ fn get_elbow_arrow_data<'a>(base: &Element, st: &ArrowState, map: &'a dyn Elemen
     let orig_end = point_translate(next_points[next_points.len() - 1], [st.x, st.y]);
     // updates through `mutateElement` don't carry the zoom
     let zoom = DEFAULT_ZOOM;
-    let (hovered_start, hovered_end): (Option<&Element>, Option<&Element>) = match map.element_list() {
+    // whether the ends bind inside, the dragged one's coming from the options
+    // (upstream a0d99e719)
+    let start_inside = opts.start_inside.unwrap_or_else(|| st.start_binding.as_ref().is_some_and(|b| b.mode == crate::types::BindMode::Inside));
+    let end_inside = opts.end_inside.unwrap_or_else(|| st.end_binding.as_ref().is_some_and(|b| b.mode == crate::types::BindMode::Inside));
+    // a non-dragged start going back from inside to orbiting (while the end
+    // is dragged) orbits the shape it's bound to, as it will on drop: the
+    // point drag says so with `start_inside: Some(false)` next to the dragged
+    // end's `end_inside` (upstream 4a12effe9)
+    let start_reverts_to_orbit = opts.start_inside == Some(false) && opts.end_inside.is_some();
+    let bound_start = st.start_binding.as_ref().and_then(|b| bindable_for_id(&b.element_id, map));
+    let bound_end = st.end_binding.as_ref().and_then(|b| bindable_for_id(&b.element_id, map));
+    let (mut hovered_start, mut hovered_end): (Option<&Element>, Option<&Element>) = match map.element_list() {
         Some(list) if opts.is_dragging && opts.is_binding_enabled != Some(false) => {
-            let hs = get_hovered_element_for_binding(orig_start, &list, map, zoom).map(|e| e.id.clone());
-            let he = get_hovered_element_for_binding(orig_end, &list, map, zoom).map(|e| e.id.clone());
-            (hs.and_then(|id| map.get_element(&id)), he.and_then(|id| map.get_element(&id)))
+            let hit = |p: Point| get_hovered_element_for_binding(p, &list, map, zoom).map(|e| e.id.clone()).and_then(|id| map.get_element(&id));
+            let hs = if start_inside { None } else if start_reverts_to_orbit && st.start_binding.is_some() { bound_start } else { hit(orig_start) };
+            let he = if end_inside { None } else { hit(orig_end) };
+            (hs, he)
         }
-        _ => (st.start_binding.as_ref().and_then(|b| bindable_for_id(&b.element_id, map)), st.end_binding.as_ref().and_then(|b| bindable_for_id(&b.element_id, map))),
+        _ => (bound_start, bound_end),
     };
     let mut tmp = base.clone();
     (tmp.x, tmp.y, tmp.angle) = (st.x, st.y, 0.);
@@ -484,10 +496,29 @@ fn get_elbow_arrow_data<'a>(base: &Element, st: &ArrowState, map: &'a dyn Elemen
         (l.start_binding, l.end_binding, l.start_arrowhead, l.end_arrowhead) = (st.start_binding.clone(), st.end_binding.clone(), st.start_arrowhead, st.end_arrowhead);
     }
     let fixed = |b: &Option<FixedPointBinding>| b.as_ref().map(|b| b.fixed_point);
-    let start_global = get_global_point(&tmp, StartOrEnd::Start, fixed(&st.start_binding), orig_start, zoom, hovered_start, map, opts);
-    let end_global = get_global_point(&tmp, StartOrEnd::End, fixed(&st.end_binding), orig_end, zoom, hovered_end, map, opts);
-    let start_heading = get_bind_point_heading(start_global, end_global, hovered_start, orig_start, map, zoom);
-    let end_heading = get_bind_point_heading(end_global, start_global, hovered_end, orig_end, map, zoom);
+    // a dragged inside end stays where it's dragged to instead of snapping to
+    // the outline; a non-dragged one (no override in the options) stays at
+    // its fixed point, so a new arrow's start comes back to its origin when
+    // the end re-enters the start shape (upstream 4a12effe9)
+    let start_pinned = if start_inside && opts.is_dragging && opts.start_inside.is_none() { bound_start } else { None };
+    let end_pinned = if end_inside && opts.is_dragging && opts.end_inside.is_none() { bound_end } else { None };
+    // Ctrl disables binding for the dragged end: a non-dragged start going
+    // back to orbit still snaps to its outline (JS `true || x`, `false || x`)
+    let start_opts = ElbowOptions { is_binding_enabled: if start_reverts_to_orbit { Some(true) } else { opts.is_binding_enabled }, ..*opts };
+    let start_global = match (start_pinned, &st.start_binding) {
+        (Some(e), Some(b)) => get_global_fixed_point_for_bindable_element(b.fixed_point, e, map),
+        _ => get_global_point(&tmp, StartOrEnd::Start, fixed(&st.start_binding), orig_start, zoom, hovered_start, map, &start_opts),
+    };
+    let end_global = match (end_pinned, &st.end_binding) {
+        (Some(e), Some(b)) => get_global_fixed_point_for_bindable_element(b.fixed_point, e, map),
+        _ => get_global_point(&tmp, StartOrEnd::End, fixed(&st.end_binding), orig_end, zoom, hovered_end, map, opts),
+    };
+    // routes start right where inside ends are, so the elements they're in
+    // aren't routed around
+    if start_inside { hovered_start = None; }
+    if end_inside { hovered_end = None; }
+    let start_heading = get_bind_point_heading(start_global, end_global, hovered_start, map, zoom);
+    let end_heading = get_bind_point_heading(end_global, start_global, hovered_end, map, zoom);
     let pb = |p: Point| [p[0] - 2., p[1] - 2., p[0] + 2., p[1] + 2.];
     let (start_pb, end_pb) = (pb(start_global), pb(end_global));
     let el_bounds = |h: Option<&Element>, heading: Heading, arrowhead: Option<Arrowhead>, fallback: Bounds| match h {
@@ -845,9 +876,10 @@ fn get_global_point(arrow: &Element, s: StartOrEnd, fixed: Option<[f64; 2]>, ini
     match element { Some(e) => get_global_fixed_point_for_bindable_element(fixed.unwrap_or([0., 0.]), e, map), None => initial }
 }
 
-fn get_bind_point_heading(p: Point, other: Point, hovered: Option<&Element>, orig: Point, map: &dyn ElementsMap, zoom: f64) -> Heading {
+fn get_bind_point_heading(p: Point, other: Point, hovered: Option<&Element>, map: &dyn ElementsMap, zoom: f64) -> Heading {
     let aabb = hovered.map(|h| { let d = distance_to_element(h, map, p); aabb_for_element(h, map, Some([d; 4])) });
-    get_heading_for_elbow_arrow_snap(p, other, hovered, aabb, orig, map, zoom)
+    // (upstream a0d99e719: the point itself, not where it was dragged from)
+    get_heading_for_elbow_arrow_snap(p, other, hovered, aabb, p, map, zoom)
 }
 
 /// `validateElbowPoints`: every segment horizontal or vertical (within

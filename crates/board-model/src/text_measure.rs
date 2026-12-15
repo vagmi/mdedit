@@ -49,8 +49,12 @@ pub const SANS_SERIF_FALLBACK: u32 = 998;
 pub const MONOSPACE_FALLBACK: u32 = 999;
 pub const SEGOE_UI_EMOJI_FALLBACK: u32 = 1000;
 
-/// `FONT_METADATA[family].metrics`, Excalifont's for unknown families.
+/// `getFontMetadata(family).metrics`: a built-in's, a custom family's once
+/// registered (`custom_fonts`), else Excalifont's.
 pub fn font_metrics(family: u32) -> FontMetrics {
+    if family >= crate::custom_fonts::INTERNED_BASE {
+        return crate::custom_fonts::custom_font_metrics(family).unwrap_or_else(|| font_metrics(font_family::EXCALIFONT));
+    }
     let m = |u, a, d, l| FontMetrics { units_per_em: u, ascender: a, descender: d, line_height: l };
     match family {
         font_family::NUNITO => m(1000., 1011., -353., 1.25),
@@ -133,8 +137,15 @@ pub fn font_or_fallback_name(family: u32) -> Option<&'static str> {
     })
 }
 
-/// `getFontFamilyString`.
+/// `getFontFamilyString`. A custom family goes by its generated CSS name,
+/// never its id, then the generic fallbacks; a string no provider resolves
+/// matches no font and renders in the fallbacks everywhere (upstream
+/// ea74995af).
 pub fn get_font_family_string(family: u32) -> String {
+    if let Some(custom) = crate::custom_fonts::custom_font_family(family) {
+        return get_font_family_fallbacks(family).into_iter().filter_map(font_or_fallback_name)
+            .fold(crate::custom_fonts::get_custom_font_css_family(&custom), |s, f| s + ", " + f);
+    }
     let Some(name) = font_family_name(family) else { return "Segoe UI Emoji".into() };
     get_font_family_fallbacks(family).into_iter().filter_map(font_or_fallback_name).fold(name.to_string(), |s, f| s + ", " + f)
 }

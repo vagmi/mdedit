@@ -105,7 +105,17 @@ impl ElbowUpdate {
 
 /// `updateElbowArrowPoints`' options.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct ElbowOptions { pub is_dragging: bool, pub is_binding_enabled: Option<bool>, pub is_midpoint_snapping_enabled: Option<bool> }
+pub struct ElbowOptions {
+    pub is_dragging: bool,
+    pub is_binding_enabled: Option<bool>,
+    pub is_midpoint_snapping_enabled: Option<bool>,
+    /// Whether the start binds inside the element it's dragged into (Alt
+    /// held). Overrides the start binding's mode, which is only written on
+    /// drop (upstream a0d99e719).
+    pub start_inside: Option<bool>,
+    /// The same for the end.
+    pub end_inside: Option<bool>,
+}
 
 /// Elbow "routing" that doesn't route: the updates as given, sized to their
 /// points (for hooks that want elbow arrows left as they are).
@@ -143,6 +153,9 @@ pub struct LinearDragState {
     pub arrow_start_is_inside: bool,
     pub alt_focus_point: Option<Point>,
     pub arrow_other_endpoint_initial_binding: Option<FixedPointBinding>,
+    /// The shapes that enclosed the start of an elbow arrow creation or end
+    /// drag, eligible for binding inside until it ends (upstream 4a12effe9).
+    pub elbow_drag_enclosing_ids: Option<Vec<String>>,
 }
 
 /// What binding reads from `appState`, plus the hooks.
@@ -247,8 +260,11 @@ pub fn bind_or_unbind_binding_element(arrow_id: &str, dragging: &PointsPositionU
     let Some(arrow) = scene.get_non_deleted_element(arrow_id).cloned() else { return (BindingStrategy::Keep, BindingStrategy::Keep) };
     let (start, end) = get_binding_strategy_for_dragging_binding_element_endpoints(&arrow, dragging, scene_pointer, &*scene, scene.elements_including_deleted(), ctx, &BindOpts { finalize: true, ..*opts });
     let midpoint_snapping = ctx.is_midpoint_snapping_enabled && !opts.angle_locked && !ctx.grid_mode_enabled;
-    bind_or_unbind_binding_element_edge(arrow_id, &start, StartOrEnd::Start, scene, ctx, ctx.is_binding_enabled, midpoint_snapping);
-    bind_or_unbind_binding_element_edge(arrow_id, &end, StartOrEnd::End, scene, ctx, ctx.is_binding_enabled, midpoint_snapping);
+    // bound ends always snap to the outline: Ctrl (binding disabled) leaves the
+    // dragged end unbound, and the only end that binds then is a new elbow
+    // arrow's non-dragged start going back to orbit (upstream 4a12effe9)
+    bind_or_unbind_binding_element_edge(arrow_id, &start, StartOrEnd::Start, scene, ctx, true, midpoint_snapping);
+    bind_or_unbind_binding_element_edge(arrow_id, &end, StartOrEnd::End, scene, ctx, true, midpoint_snapping);
     if start.focus_point().is_some() || end.focus_point().is_some() {
         // the strategy overrides the focus point: point the ends at it
         let arrow = scene.get_element(arrow_id).unwrap().clone();
@@ -272,15 +288,35 @@ fn bind_or_unbind_binding_element_edge(arrow_id: &str, strat: &BindingStrategy, 
     }
 }
 
-fn binding_strategy_for_elbow_arrow_endpoint_dragging(arrow: &Element, dragging: &PointsPositionUpdates, map: &dyn ElementsMap, elements: &[Element], zoom: f64) -> (BindingStrategy, BindingStrategy) {
+fn binding_strategy_for_elbow_arrow_endpoint_dragging(arrow: &Element, dragging: &PointsPositionUpdates, map: &dyn ElementsMap, elements: &[Element], ctx: &BindingCtx, opts: &BindOpts) -> (BindingStrategy, BindingStrategy) {
     debug_assert!(dragging.len() == 1, "Bound elbow arrows cannot be moved");
     let Some((&idx, u)) = dragging.iter().next() else { return (BindingStrategy::Keep, BindingStrategy::Keep) };
     let global = get_point_global_coordinates(arrow, u.point, map);
-    let current = match get_hovered_element_for_binding(global, elements, map, zoom) {
-        Some(hit) => BindingStrategy::bind(BindMode::Orbit, hit, get_point_at_index_global_coordinates(arrow, idx as isize, map)),
+    let hit = if is_binding_enabled(ctx) { get_hovered_element_for_binding(global, elements, map, ctx.zoom) } else { None };
+    // elbow arrows bind inside (the end stays where it's dropped within the
+    // element, the route starting from there) while Alt is held (upstream
+    // a0d99e719), for a new arrow's first binding, and in the shapes that
+    // enclosed the gesture's start until it ends (upstream 4a12effe9)
+    let enclosing = ctx.drag.and_then(|d| d.elbow_drag_enclosing_ids.as_ref());
+    let bind_inside = hit.is_some_and(|h| (opts.alt_key || (opts.new_arrow && opts.initial_binding) || enclosing.is_some_and(|ids| ids.contains(&h.id)))
+        && is_point_in_element(global, h, map));
+    let current = match hit {
+        Some(h) if bind_inside => BindingStrategy::bind(BindMode::Inside, h, global),
+        Some(h) => BindingStrategy::bind(BindMode::Orbit, h, get_point_at_index_global_coordinates(arrow, idx as isize, map)),
         None => BindingStrategy::Unbind,
     };
-    if idx == 0 { (current, BindingStrategy::Keep) } else { (BindingStrategy::Keep, current) }
+    // a new elbow arrow started inside a shape without Alt begins bound
+    // inside, and orbits its start shape whenever the end is outside it
+    let mut other = BindingStrategy::Keep;
+    if opts.new_arrow && idx != 0
+        && let Some(sb) = binding_of(arrow, StartOrEnd::Start).filter(|b| b.mode == BindMode::Inside)
+        && !ctx.drag.is_some_and(|d| d.arrow_start_is_inside)
+        && let Some(start) = map.get_element(&sb.element_id).filter(|e| e.is_bindable(true))
+        && !is_point_inside_bindable(global, start, map)
+    {
+        other = BindingStrategy::bind(BindMode::Orbit, start, get_point_at_index_global_coordinates(arrow, 0, map));
+    }
+    if idx == 0 { (current, other) } else { (other, current) }
 }
 
 fn binding_strategy_for_new_simple_arrow_endpoint_dragging(arrow: &Element, dragging: &PointsPositionUpdates, map: &dyn ElementsMap, elements: &[Element],
@@ -390,7 +426,7 @@ pub fn get_binding_strategy_for_dragging_binding_element_endpoints(arrow: &Eleme
 }
 
 /// The checks both strategies start with; Some is the answer.
-fn strategy_preamble(arrow: &Element, dragging: &PointsPositionUpdates, map: &dyn ElementsMap, elements: &[Element], ctx: &BindingCtx) -> Option<(BindingStrategy, BindingStrategy)> {
+fn strategy_preamble(arrow: &Element, dragging: &PointsPositionUpdates, map: &dyn ElementsMap, elements: &[Element], ctx: &BindingCtx, opts: &BindOpts) -> Option<(BindingStrategy, BindingStrategy)> {
     use BindingStrategy::*;
     let n = pts(arrow).len();
     // a single point can't be bound
@@ -399,15 +435,17 @@ fn strategy_preamble(arrow: &Element, dragging: &PointsPositionUpdates, map: &dy
     if !sd && !ed { return Some((Keep, Keep)); }
     // both ends dragged: bind to nothing
     if sd && ed { return Some((Unbind, Unbind)); }
+    // elbow arrows first, so Ctrl only disables the dragged end without losing
+    // a new arrow's start going back to orbit (upstream 4a12effe9)
+    if arrow.is_elbow_arrow() { return Some(binding_strategy_for_elbow_arrow_endpoint_dragging(arrow, dragging, map, elements, ctx, opts)); }
     // binding disabled: a dragged end lets go
     if !is_binding_enabled(ctx) { return Some((if sd { Unbind } else { Keep }, if ed { Unbind } else { Keep })); }
-    if arrow.is_elbow_arrow() { return Some(binding_strategy_for_elbow_arrow_endpoint_dragging(arrow, dragging, map, elements, ctx.zoom)); }
     None
 }
 
 fn strategy_simple(arrow: &Element, dragging: &PointsPositionUpdates, [px, py]: Point, map: &dyn ElementsMap, elements: &[Element], ctx: &BindingCtx, opts: &BindOpts) -> (BindingStrategy, BindingStrategy) {
     use BindingStrategy::*;
-    if let Some(r) = strategy_preamble(arrow, dragging, map, elements, ctx) { return r; }
+    if let Some(r) = strategy_preamble(arrow, dragging, map, elements, ctx, opts) { return r; }
     let n = pts(arrow).len();
     let (sd, ed) = (dragging.contains_key(&0), dragging.contains_key(&(n - 1)));
     let dragged = if sd { StartOrEnd::Start } else { StartOrEnd::End };
@@ -472,7 +510,7 @@ fn strategy_simple(arrow: &Element, dragging: &PointsPositionUpdates, [px, py]: 
 
 fn strategy_complex(arrow: &Element, dragging: &PointsPositionUpdates, map: &dyn ElementsMap, elements: &[Element], ctx: &BindingCtx, opts: &BindOpts) -> (BindingStrategy, BindingStrategy) {
     use BindingStrategy::*;
-    if let Some(r) = strategy_preamble(arrow, dragging, map, elements, ctx) { return r; }
+    if let Some(r) = strategy_preamble(arrow, dragging, map, elements, ctx, opts) { return r; }
     let n = pts(arrow).len();
     let (sd, ed) = (dragging.contains_key(&0), dragging.contains_key(&(n - 1)));
     // new arrows are special
@@ -521,10 +559,20 @@ pub fn rebind_after_nudge(selected: &[String], scene: &mut Scene, ctx: &BindingC
 // ---------------------------------------------------------------------------
 
 /// `applyBinding`: writes the binding onto the arrow and lists the arrow on
-/// the target.
+/// the target, keeping the two sides in step: the element the end was bound
+/// to before stops listing the arrow, unless the other end is bound to it
+/// (upstream a0d99e719).
 fn apply_binding(arrow_id: &str, bindable_id: &str, binding: FixedPointBinding, s: StartOrEnd, store: &mut dyn BindingStore) {
+    let previous = store.get_element(arrow_id).and_then(|a| {
+        let prev = binding_of(a, s)?.element_id.clone();
+        let other = binding_of(a, other_end(s)).map(|b| b.element_id.clone());
+        (prev != bindable_id && other.as_deref() != Some(prev.as_str())).then_some(prev)
+    }).filter(|id| live(store, id).is_some_and(|e| e.is_bindable(true)));
     let mut b = Some(binding);
     store.update(arrow_id, &mut |e| set_binding(e, s, b.take()));
+    if let Some(prev) = previous {
+        store.update(&prev, &mut |e| if let Some(be) = &mut e.bound_elements { be.retain(|x| x.id != arrow_id) });
+    }
     let listed = store.get_element(bindable_id).is_some_and(|b| b.bound_elements.iter().flatten().any(|x| x.id == arrow_id));
     if !listed {
         store.update(bindable_id, &mut |e| e.bound_elements.get_or_insert_with(Vec::new).push(BoundElement { id: arrow_id.into(), kind: BoundType::Arrow }));
@@ -532,12 +580,14 @@ fn apply_binding(arrow_id: &str, bindable_id: &str, binding: FixedPointBinding, 
 }
 
 /// `bindBindingElement`: binds the arrow's end to `hovered_id` with `mode`
-/// (elbow arrows always orbit), its fixed point from `focus_point` (or the
+/// (elbow arrows orbit unless bound inside), its fixed point from `focus_point` (or the
 /// end as it is).
 pub fn bind_binding_element(arrow_id: &str, hovered_id: &str, mode: BindMode, s: StartOrEnd, store: &mut dyn BindingStore, zoom: f64,
     focus_point: Option<Point>, snap_to_outline: bool, midpoint_snapping: bool) {
     let (Some(arrow), Some(hovered)) = (live(store, arrow_id), live(store, hovered_id)) else { return };
-    let binding = if arrow.is_elbow_arrow() {
+    // inside-bound elbow ends stay where they are within the element, with no
+    // outline snapping, as other arrows' (upstream a0d99e719)
+    let binding = if arrow.is_elbow_arrow() && mode != BindMode::Inside {
         FixedPointBinding { element_id: hovered.id.clone(), mode: BindMode::Orbit,
             fixed_point: calculate_fixed_point_for_elbow_arrow_binding(arrow, hovered, s, store, zoom, snap_to_outline, midpoint_snapping) }
     } else {
@@ -586,26 +636,74 @@ pub fn unbind_binding_element(arrow_id: &str, s: StartOrEnd, store: &mut dyn Bin
 
 /// `reanchorBindingsToOutline`: bindings to `changed_id` whose fixed point
 /// fell off the element (beyond the gap) move to its outline, toward the
-/// center.
-pub fn reanchor_bindings_to_outline(changed_id: &str, store: &mut dyn BindingStore, zoom: f64) {
+/// center (for a wedge, the closest point of its outline). `by_binding`:
+/// elbow arrows are anchored from where they're bound alone, as other arrows
+/// are, for a change made in steps (a drag), where their routes are what the
+/// step before left (upstream f50332d53).
+pub fn reanchor_bindings_to_outline(changed_id: &str, store: &mut dyn BindingStore, zoom: f64, by_binding: bool) {
     let Some(changed) = live(store, changed_id).cloned() else { return };
     let center = element_center_point(&changed, store, 0., 0.);
     let reach = changed.width.max(changed.height) * 2.;
+    // the point of the outline to move a point that isn't by it to
+    let closest_outline_point = |p: Point, store: &dyn BindingStore| -> Option<Point> {
+        // a wedge has no outline in most directions from its centre
+        if crate::ellipse_arc::is_ellipse_arc_element(&changed) {
+            return Some(crate::deconstruct::get_closest_point_on_ellipse_arc_outline(&changed, store, p));
+        }
+        let dir = vector_from_point(p, center);
+        if dir == [0., 0.] { return None; }
+        nearest(hits(&changed, store, [center, point_from_vector(vector_scale(vector_normalize(dir), reach), center)], 0.), p)
+    };
     for id in bound_targets(&changed) {
         let Some(el) = live(store, &id).filter(|e| e.is_arrow()).cloned() else { continue };
         let mut updates: [Option<FixedPointBinding>; 2] = [None, None];
         for (k, s) in [StartOrEnd::Start, StartOrEnd::End].into_iter().enumerate() {
             let Some(b) = binding_of(&el, s).filter(|b| b.element_id == changed.id) else { continue };
-            if el.is_elbow_arrow() {
-                updates[k] = Some(FixedPointBinding { fixed_point: calculate_fixed_point_for_elbow_arrow_binding(&el, &changed, s, store, zoom, true, true), ..b.clone() });
+            if el.is_elbow_arrow() && b.mode != BindMode::Inside {
+                if !by_binding {
+                    updates[k] = Some(FixedPointBinding { fixed_point: calculate_fixed_point_for_elbow_arrow_binding(&el, &changed, s, store, zoom, true, true), ..b.clone() });
+                    continue;
+                }
+                // from where the arrow is bound alone, a binding gap off the
+                // outline (not from its route, where the last step left it)
+                let g = gap(&changed);
+                let bound = get_global_fixed_point_for_bindable_element(b.fixed_point, &changed, store);
+                let inside = is_point_in_element(bound, &changed, store);
+                if !inside && distance_to_element(&changed, store, bound) <= g + 1. { continue; }
+                let Some(outline) = closest_outline_point(bound, store) else { continue };
+                let outwards = if inside { vector_from_point(outline, bound) } else { vector_from_point(bound, outline) };
+                let target = point_from_vector(vector_scale(vector_normalize(outwards), g), outline);
+                updates[k] = Some(FixedPointBinding { fixed_point: calculate_fixed_point_for_non_elbow_arrow_binding(&el, &changed, s, store, Some(target)), ..b.clone() });
                 continue;
             }
             let focus = get_global_fixed_point_for_bindable_element(b.fixed_point, &changed, store);
             if hit_inside(focus, &changed, gap(&changed), store) { continue; }
-            let dir = vector_from_point(focus, center);
-            if dir == [0., 0.] { continue; }
-            let Some(outline) = nearest(hits(&changed, store, [center, point_from_vector(vector_scale(vector_normalize(dir), reach), center)], 0.), focus) else { continue };
+            let Some(outline) = closest_outline_point(focus, store) else { continue };
             updates[k] = Some(FixedPointBinding { fixed_point: calculate_fixed_point_for_non_elbow_arrow_binding(&el, &changed, s, store, Some(outline)), ..b.clone() });
+        }
+        if updates.iter().any(Option::is_some) {
+            store.update(&id, &mut |e| {
+                if let Some(b) = &updates[0] { set_binding(e, StartOrEnd::Start, Some(b.clone())); }
+                if let Some(b) = &updates[1] { set_binding(e, StartOrEnd::End, Some(b.clone())); }
+            });
+        }
+    }
+}
+
+/// `flipBindingsToElement` (upstream f50332d53): mirrors where arrows are
+/// bound to an element that got flipped and isn't the same mirrored (an
+/// ellipse's wedge). From the bindings the arrows have in `original`, before
+/// the flip, so it can be done again as a resize goes on.
+pub fn flip_bindings_to_element(flipped_id: &str, flip_x: bool, flip_y: bool, store: &mut dyn BindingStore, original: &dyn ElementsMap) {
+    let Some(flipped) = live(store, flipped_id).cloned() else { return };
+    for id in bound_targets(&flipped) {
+        let (Some(_), Some(orig)) = (live(store, &id).filter(|e| e.is_arrow()), original.get_element(&id).filter(|e| e.is_arrow()).cloned()) else { continue };
+        let mut updates: [Option<FixedPointBinding>; 2] = [None, None];
+        for (k, s) in [StartOrEnd::Start, StartOrEnd::End].into_iter().enumerate() {
+            if let Some(b) = binding_of(&orig, s).filter(|b| b.element_id == flipped.id) {
+                let [x, y] = b.fixed_point;
+                updates[k] = Some(FixedPointBinding { fixed_point: [if flip_x { 1. - x } else { x }, if flip_y { 1. - y } else { y }], ..b.clone() });
+            }
         }
         if updates.iter().any(Option::is_some) {
             store.update(&id, &mut |e| {
@@ -633,7 +731,14 @@ pub struct BindingUpdates { pub start_binding: Option<Option<FixedPointBinding>>
 
 /// `movePoints`' options.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct MovePointsOpts { pub is_binding_enabled: Option<bool>, pub is_midpoint_snapping_enabled: Option<bool>, pub move_mid_points_with_element: bool }
+pub struct MovePointsOpts {
+    pub is_binding_enabled: Option<bool>,
+    pub is_midpoint_snapping_enabled: Option<bool>,
+    pub move_mid_points_with_element: bool,
+    /// `ElbowOptions::start_inside` / `end_inside`, for the elbow routing.
+    pub start_inside: Option<bool>,
+    pub end_inside: Option<bool>,
+}
 
 /// `mutateElement` on an elbow arrow: the update, then the route
 /// (`BindingHooks::update_elbow_arrow_points`) over it, with angle 0.
@@ -670,7 +775,8 @@ pub fn move_points(id: &str, store: &mut dyn BindingStore, updates: &PointsPosit
             [cur[0] - ox, cur[1] - oy]
         }).collect()
     };
-    let eo = ElbowOptions { is_dragging, is_binding_enabled: opts.is_binding_enabled, is_midpoint_snapping_enabled: opts.is_midpoint_snapping_enabled };
+    let eo = ElbowOptions { is_dragging, is_binding_enabled: opts.is_binding_enabled, is_midpoint_snapping_enabled: opts.is_midpoint_snapping_enabled,
+        start_inside: opts.start_inside, end_inside: opts.end_inside };
     update_points(id, store, &next, [ox, oy], other, &eo, hooks);
 }
 
@@ -867,7 +973,9 @@ impl<H: HistoryHooks> HistoryHooks for BindingHistoryHooks<'_, H> {
 pub fn get_heading_for_elbow_arrow_snap(p: Point, other: Point, bindable: Option<&Element>, aabb: Option<Bounds>, orig: Point, map: &dyn ElementsMap, zoom: f64) -> Heading {
     let other_heading = vector_to_heading(vector_from_point(other, p));
     let (Some(b), Some(aabb)) = (bindable, aabb) else { return other_heading };
-    if get_distance_for_binding(orig, b, map, zoom).is_none() { return vector_to_heading(vector_from_point(p, element_center_point(b, map, 0., 0.))); }
+    // (the box's centre, which is the element's unless it's an ellipse's
+    // wedge: see `aabb_for_element`; upstream f50332d53)
+    if get_distance_for_binding(orig, b, map, zoom).is_none() { return vector_to_heading(vector_from_point(p, get_center_for_bounds(aabb))); }
     heading_for_point_from_element(b, aabb, p)
 }
 
@@ -876,6 +984,31 @@ pub fn get_heading_for_elbow_arrow_snap(p: Point, other: Point, bindable: Option
 fn get_distance_for_binding(p: Point, b: &Element, map: &dyn ElementsMap, zoom: f64) -> Option<f64> {
     let d = distance_to_element(b, map, p);
     (d <= max_binding_distance_simple(zoom) && d != 0.).then_some(d)
+}
+
+/// `snapElbowArrowPointToEllipseArcOutline` (upstream f50332d53): where an
+/// elbow arrow's end at `p` binds to an ellipse's wedge: on the side of the
+/// wedge `p` is on, as its box has it (the way the arrow comes), straight
+/// across from `p`; of the crossings, the last one that way (the others have
+/// the wedge between them and the arrow).
+fn snap_elbow_arrow_point_to_ellipse_arc_outline(p: Point, e: &Element, aabb: Bounds, map: &dyn ElementsMap) -> Option<Point> {
+    let g = gap(e);
+    let reach = e.width.max(e.height) * 2. + g * 2.;
+    let center = get_center_for_bounds(aabb);
+    let outermost = |h: Heading| -> Option<Point> {
+        let line = [[p[0] - h[0] * reach, p[1] - h[1] * reach], [p[0] + h[0] * reach, p[1] + h[1] * reach]];
+        // (JS sort by (b - a)·h, a stable sort's first: the furthest that way)
+        hits(e, map, line, g).into_iter().fold(None::<Point>, |best, q| match best {
+            Some(b) if (q[0] - b[0]) * h[0] + (q[1] - b[1]) * h[1] <= 0. => Some(b),
+            _ => Some(q),
+        })
+    };
+    let heading = heading_for_point_from_element(e, aabb, p);
+    // (the other way to the wedge, where the line that way misses it: by a
+    // corner of its box the wedge doesn't reach)
+    let other = if heading_is_horizontal(heading) { if p[1] < center[1] { HEADING_UP } else { HEADING_DOWN } }
+        else if p[0] < center[0] { HEADING_LEFT } else { HEADING_RIGHT };
+    outermost(heading).or_else(|| outermost(other))
 }
 
 /// `bindPointToSnapToElementOutline`: where the arrow's end lands on the
@@ -891,7 +1024,9 @@ pub fn bind_point_to_snap_to_element_outline(arrow: &Element, b: &Element, s: St
     let aabb = aabb_for_element(b, map, None);
     let center = get_center_for_bounds(aabb);
     let reach = b.width.max(b.height) * 2.;
-    let intersection = if elbowed {
+    let intersection = if elbowed && crate::ellipse_arc::is_ellipse_arc_element(b) && custom_intersector.is_none() {
+        snap_elbow_arrow_point_to_ellipse_arc_outline(point, b, aabb, map)
+    } else if elbowed {
         let snap = if midpoint_snapping { get_elbow_arrow_snap_mid_point(edge, b, map, zoom) } else { None };
         let resolved = snap.map_or(point, |s| s.0);
         // a midpoint on the axes fixes the side to bind to
@@ -1073,12 +1208,16 @@ fn get_snapped_midpoint_for_elbow_arrow(e: &Element, p: Point, map: &dyn Element
 }
 
 fn get_snapped_midpoint_index_for_simple_arrow(e: &Element, p: Point, map: &dyn ElementsMap, threshold: f64) -> Option<usize> {
+    // an ellipse's wedge has no midpoints to snap to: its ellipse's are
+    // mostly where there's nothing of it (upstream f50332d53)
+    if crate::ellipse_arc::is_ellipse_arc_element(e) { return None; }
     get_all_midpoints(e, map).iter().position(|&m| point_distance(m, p) <= threshold && !hit_inside(p, e, 0., map))
 }
 
 /// `getElbowArrowSnapMidPoint`: (point, on the axes).
 pub fn get_elbow_arrow_snap_mid_point(p: Point, e: &Element, map: &dyn ElementsMap, zoom: f64) -> Option<(Point, bool)> {
     const TOLERANCE: f64 = 0.05;
+    if crate::ellipse_arc::is_ellipse_arc_element(e) { return None; }
     let max = max_binding_distance_simple(zoom) + e.stroke_width / 2.;
     get_snapped_midpoint_for_elbow_arrow(e, p, map, element_center_point(e, map, 0., 0.), clamp(TOLERANCE * e.width, 5., max), clamp(TOLERANCE * e.height, 5., max))
 }
@@ -1103,6 +1242,20 @@ pub fn project_fixed_point_onto_diagonal(arrow: &Element, point: Point, e: &Elem
     // the opposite focus point doesn't change while this end moves
     let mut a = get_point_at_index_global_coordinates(arrow, if s == StartOrEnd::Start { 1 } else { n as isize - 2 }, map);
     if n == 2 && let (_, Some(f)) = extract_binding(arrow, other_end(s), map) { a = f; }
+    // an ellipse's wedge has no lines through its middle to project onto: the
+    // arrow is aimed at the middle of its way through the wedge instead
+    // (upstream f50332d53)
+    if crate::ellipse_arc::is_ellipse_arc_element(e) {
+        let far = point_from_vector(vector_scale(vector_normalize(vector_from_point(point, a)), point_distance(a, point) + e.width.max(e.height) * 2.), a);
+        let mut through = intersect_element_with_line_segment(e, map, [a, far], 0., false);
+        through.sort_by(|p, q| point_distance_sq(*p, a).total_cmp(&point_distance_sq(*q, a)));
+        // (from where it goes into the wedge to where it leaves it next)
+        for w in through.windows(2) {
+            let middle = [(w[0][0] + w[1][0]) / 2., (w[0][1] + w[1][1]) / 2.];
+            if point_distance(w[0], w[1]) > 1. && is_point_in_element(middle, e, map) { return Some(middle); }
+        }
+        return None;
+    }
     let b = point_from_vector(vector_scale(vector_from_point(point, a), 2. * point_distance(a, point) + point_distance(d1[0], d1[1]).max(point_distance(d2[0], d2[1]))), a);
     let intersector = [b, a];
     let p1 = line_segment_intersection_points(d1, intersector, PRECISION);

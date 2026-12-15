@@ -1,7 +1,7 @@
 //! Pasted spreadsheets as charts. Port of Excalidraw
 //! `packages/excalidraw/charts/*.ts` (`charts.parse`, `charts.helpers`,
 //! `charts.bar`, `charts.line`, `charts.radar`, `charts.constants`,
-//! `index.ts` `renderSpreadsheet`) @ 3a317b5: TSV / CSV / semicolon text
+//! `index.ts` `renderSpreadsheet`) @ 0d9da45: TSV / CSV / semicolon text
 //! read into a title, labels and number series, and drawn as a bar, line or
 //! radar chart of plain elements (no groups, as upstream) with `x`/`y` the
 //! bottom left of the plot.
@@ -152,13 +152,60 @@ pub fn try_parse_cells(cells: &[Vec<String>]) -> Result<Spreadsheet, &'static st
     Ok(Spreadsheet { title: title.clone(), labels: Some(rows.iter().map(|r| cell(r, 0).to_string()).collect()), series: vec![SpreadsheetSeries { title, values: rows.iter().map(|r| num(r, 1)).collect() }] })
 }
 
+/// `parseDelimitedText` (upstream c22fb7990): rows of trimmed cells,
+/// empty rows dropped. A cell quoted as a whole (`"8,456"`) can hold
+/// delimiters, line breaks and quotes escaped as `""`; any other quotes are
+/// plain text, so that a wrong delimiter doesn't seem to fit (`"a, b";1,200`
+/// split by commas). Upstream's regex (with a lookahead, which the `regex`
+/// crate lacks) as the scan it amounts to: a quoted cell counts only when its
+/// closing quote, and any spaces after it, end at a delimiter, a line break or
+/// the end; otherwise the cell is plain, up to the next delimiter or line break.
+fn parse_delimited_text(text: &str, d: char) -> Vec<Vec<String>> {
+    // the added line break makes every cell start with a boundary
+    let s: Vec<char> = std::iter::once('\n').chain(text.chars()).collect();
+    let is_boundary = |c: char| c == d || c == '\n';
+    let mut rows: Vec<Vec<String>> = vec![];
+    let mut i = 0;
+    while i < s.len() {
+        let start = s[i];
+        i += 1;
+        if !is_boundary(start) { continue; }
+        if start == '\n' { rows.push(vec![]); }
+        let mut quoted = None;
+        let mut j = i;
+        while j < s.len() && s[j] == ' ' { j += 1; }
+        if j < s.len() && s[j] == '"' {
+            let (mut k, mut content) = (j + 1, String::new());
+            let close = loop {
+                if k >= s.len() { break None; }
+                if s[k] != '"' { content.push(s[k]); k += 1; }
+                else if s.get(k + 1) == Some(&'"') { content.push('"'); k += 2; }
+                else { break Some(k); }
+            };
+            if let Some(c) = close {
+                let mut e = c + 1;
+                while e < s.len() && s[e] == ' ' { e += 1; }
+                if e == s.len() || is_boundary(s[e]) { quoted = Some(content); i = e; }
+            }
+        }
+        let cell = quoted.unwrap_or_else(|| {
+            let mut e = i;
+            while e < s.len() && !is_boundary(s[e]) { e += 1; }
+            let plain: String = s[i..e].iter().collect();
+            i = e;
+            plain
+        });
+        if let Some(row) = rows.last_mut() { row.push(cell.trim().to_string()); }
+    }
+    rows.retain(|r| r.iter().any(|c| !c.is_empty()));
+    rows
+}
+
 /// `tryParseSpreadsheet`: tab, comma or semicolon separated, whichever gives
 /// every row the same number of (most) columns.
 pub fn try_parse_spreadsheet(text: &str) -> Result<Spreadsheet, &'static str> {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
-    let parse = |d: char| -> Vec<Vec<String>> {
-        text.split('\n').filter(|l| !l.trim().is_empty()).map(|l| l.split(d).map(|c| c.trim().to_string()).collect()).collect()
-    };
+    let parse = |d: char| -> Vec<Vec<String>> { parse_delimited_text(&text, d) };
     let candidates: Vec<(Vec<Vec<String>>, usize, bool)> = ['\t', ',', ';'].into_iter().map(|d| {
         let p = parse(d);
         let n = p.first().map_or(0, Vec::len);

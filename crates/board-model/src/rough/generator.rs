@@ -48,6 +48,17 @@ pub fn ellipse(x: f64, y: f64, w: f64, h: f64, o: &Options) -> Drawable {
     d(ShapeKind::Ellipse, paths, o)
 }
 
+/// `ellipseArc` (@excalidraw/sloppy): a wedge of the ellipse centred at
+/// `x`, `y`, from `start` clockwise by `sweep` (radians).
+#[allow(clippy::too_many_arguments)]
+pub fn ellipse_arc(x: f64, y: f64, w: f64, h: f64, start: f64, sweep: f64, o: &Options) -> Drawable {
+    let mut paths = vec![];
+    let arc = super::renderer::ellipse_arc(x, y, w, h, start, sweep, o);
+    if has_fill(o) { paths.push(super::renderer::ellipse_arc_fill(x, y, start, sweep, &arc, o)); }
+    if o.stroke.is_some() { paths.push(arc.opset); }
+    d(ShapeKind::EllipseArc, paths, o)
+}
+
 pub fn circle(x: f64, y: f64, diameter: f64, o: &Options) -> Drawable { Drawable { shape: ShapeKind::Circle, ..ellipse(x, y, diameter, diameter, o) } }
 
 pub fn linear_path(points: &[Point], o: &Options) -> Drawable {

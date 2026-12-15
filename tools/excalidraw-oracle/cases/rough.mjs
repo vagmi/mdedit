@@ -53,3 +53,22 @@ add("rectangle angle", "rectangle", [0, 0, 120, 90], { seed: 38, roughness: 1, f
 add("rectangle zigzag offset", "rectangle", [0, 0, 40, 30], { seed: 39, roughness: 1, fill: "#f00", fillStyle: "zigzag-line", zigzagOffset: 3, hachureGap: 6 });
 add("rectangle dashed gaps", "rectangle", [0, 0, 60, 40], { seed: 40, roughness: 1, fill: "#f00", fillStyle: "dashed", dashOffset: 5, dashGap: 3, hachureGap: 6 });
 
+
+// @excalidraw/sloppy's `ellipseArc` (pie wedges, upstream f50332d53): no
+// roughjs counterpart, so only the sloppy golden has these.
+const PI = Math.PI;
+for (const r of [0, 1, 2]) {
+  add(`ellipseArc quarter r${r}`, "ellipseArc", [60, 40, 120, 80, 0, PI / 2], { seed: 51, roughness: r });
+  add(`ellipseArc wide r${r}`, "ellipseArc", [100, 100, 200, 120, -PI / 2, PI * 1.4], { seed: 52, roughness: r, fill: "#f00", fillStyle: "solid" });
+}
+for (const f of ["hachure", "cross-hatch", "zigzag", "zigzag-line", "dashed", "dots", "solid"]) {
+  add(`ellipseArc fill ${f}`, "ellipseArc", [50, 50, 100, 100, PI / 4, PI], { seed: 53, roughness: 1, fill: "#0f0", fillStyle: f, hachureGap: 8 });
+}
+add("ellipseArc tiny sweep", "ellipseArc", [50, 50, 100, 60, 1, 0.05], { seed: 54, roughness: 1 });
+add("ellipseArc whole steps", "ellipseArc", [50, 50, 100, 60, 0, PI], { seed: 55, roughness: 1, curveStepCount: 9 });
+add("ellipseArc negative sweep", "ellipseArc", [50, 50, 100, 60, 2, -1.5], { seed: 56, roughness: 1 });
+add("ellipseArc over a turn", "ellipseArc", [50, 50, 100, 60, 0.5, 9], { seed: 57, roughness: 1 });
+add("ellipseArc preserve vertices", "ellipseArc", [50, 50, 100, 60, 0.3, 2], { seed: 58, roughness: 1.5, preserveVertices: true });
+add("ellipseArc single stroke", "ellipseArc", [50, 50, 100, 60, 0.3, 2], { seed: 59, roughness: 1, disableMultiStroke: true });
+add("ellipseArc seed 0", "ellipseArc", [50, 50, 100, 60, 0.3, 2], { seed: 0, roughness: 1 });
+add("ellipseArc big", "ellipseArc", [400, 300, 800, 600, 4, 2.5], { seed: 60, roughness: 2, fill: "#00f", fillStyle: "hachure" });

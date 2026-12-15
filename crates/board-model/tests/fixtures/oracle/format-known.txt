@@ -2,4 +2,3 @@
 # accepts for now. Each line is `<difference>  # <the upstream change that explains it>`.
 # They come from the 49 commits between the port (3a317b55) and the pin, and go
 # away as phase B1.5 ports them. Nothing else may be listed here.
-all-elements.excalidraw elements[ell1].arc: only upstream (null)  # feat(editor): ellipse arcs (pie wedges) (#12849)

@@ -115,7 +115,8 @@ pub enum Kind {
     Rectangle,
     StickyNote { base_height: f64 },
     Diamond,
-    Ellipse,
+    /// `arc`: the wedge drawn, None for the whole ellipse (upstream f50332d53).
+    Ellipse { arc: Option<crate::ellipse_arc::EllipseArc> },
     Embeddable,
     Iframe,
     Image(ImageData),
@@ -173,7 +174,7 @@ impl Kind {
             Kind::Rectangle => ElementType::Rectangle,
             Kind::StickyNote { .. } => ElementType::StickyNote,
             Kind::Diamond => ElementType::Diamond,
-            Kind::Ellipse => ElementType::Ellipse,
+            Kind::Ellipse { .. } => ElementType::Ellipse,
             Kind::Embeddable => ElementType::Embeddable,
             Kind::Iframe => ElementType::Iframe,
             Kind::Image(_) => ElementType::Image,
@@ -258,7 +259,7 @@ impl Element {
     pub fn container_id(&self) -> Option<&str> { self.text().and_then(|t| t.container_id.as_deref()) }
     pub fn is_bindable(&self, include_locked: bool) -> bool {
         (!self.locked || include_locked) && match &self.kind {
-            Kind::Rectangle | Kind::StickyNote { .. } | Kind::Diamond | Kind::Ellipse | Kind::Image(_) | Kind::Iframe | Kind::Embeddable
+            Kind::Rectangle | Kind::StickyNote { .. } | Kind::Diamond | Kind::Ellipse { .. } | Kind::Image(_) | Kind::Iframe | Kind::Embeddable
             | Kind::Frame { .. } | Kind::MagicFrame { .. } => true,
             Kind::Text(t) => t.container_id.is_none(),
             _ => false,
@@ -276,9 +277,9 @@ impl Element {
             | Kind::Frame { .. } | Kind::MagicFrame { .. } | Kind::FreeDraw(_))
     }
     pub fn is_text_bindable_container(&self, include_locked: bool) -> bool {
-        (!self.locked || include_locked) && matches!(self.kind, Kind::Rectangle | Kind::StickyNote { .. } | Kind::Diamond | Kind::Ellipse | Kind::Arrow { .. })
+        (!self.locked || include_locked) && matches!(self.kind, Kind::Rectangle | Kind::StickyNote { .. } | Kind::Diamond | Kind::Ellipse { .. } | Kind::Arrow { .. })
     }
-    pub fn is_flowchart_node(&self) -> bool { matches!(self.kind, Kind::Rectangle | Kind::StickyNote { .. } | Kind::Ellipse | Kind::Diamond) }
+    pub fn is_flowchart_node(&self) -> bool { matches!(self.kind, Kind::Rectangle | Kind::StickyNote { .. } | Kind::Ellipse { .. } | Kind::Diamond) }
     pub fn has_bound_text(&self) -> bool {
         self.is_text_bindable_container(true) && self.bound_elements.as_ref().is_some_and(|b| b.iter().any(|b| b.kind == BoundType::Text))
     }

@@ -239,7 +239,14 @@ pub fn generate_element_shape(e: &Element) -> ElementShape {
             let [tx, ty, rx, ry, bx, by, lx, ly] = get_diamond_points(e);
             rough::polygon(&[[tx, ty], [rx, ry], [bx, by], [lx, ly]], &generate_rough_options(e, false))
         }),
-        ElementType::Ellipse => ElementShape::Single(rough::ellipse(e.width / 2., e.height / 2., e.width, e.height, &generate_rough_options(e, false))),
+        // a wedge draws its arc (upstream f50332d53)
+        ElementType::Ellipse => {
+            let o = generate_rough_options(e, false);
+            ElementShape::Single(match crate::ellipse_arc::arc_of(e).filter(|a| crate::ellipse_arc::is_partial_ellipse_arc(Some(*a))) {
+                Some(a) => rough::ellipse_arc(e.width / 2., e.height / 2., e.width, e.height, a.start, a.sweep, &o),
+                None => rough::ellipse(e.width / 2., e.height / 2., e.width, e.height, &o),
+            })
+        }
         ElementType::Line | ElementType::Arrow => {
             let points = linear_points(e);
             let Some(line) = linear_drawable(e, &points) else { return ElementShape::Linear(vec![]) };

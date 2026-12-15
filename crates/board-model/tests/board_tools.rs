@@ -46,7 +46,7 @@
 mod board {
     use board_model::app_state::{AppState, ToolType};
     use board_model::binding::NO_BINDING_HOOKS;
-    use board_model::bounds::get_element_bounds;
+    use board_model::bounds::get_common_bounds;
     use board_model::clipboard::*;
     use board_model::consts::*;
     use board_model::crop::*;
@@ -708,7 +708,8 @@ mod board {
                     add_elements_from_paste_or_library(&mut self.scene, &mut self.files, &els, None, &self.app, &o)
                 }
                 PasteContent::Text(t) => {
-                    let els = text_elements_from_paste(&t, plain, at, &self.app, 10000., M, &|_| None);
+                    // as lines: as last chosen from the toast (a phone shows none)
+                    let els = text_elements_from_paste(&t, !plain && self.app.split_on_paste, at, &self.app, 10000., M, &|_| None).elements;
                     let mut all = self.scene.elements_including_deleted().to_vec();
                     all.extend(els);
                     self.scene.replace_all_elements(all);
@@ -735,37 +736,148 @@ mod board {
         assert_eq!(p.els()[0].seed, r.seed);
     }
 
+    // clipboard.test.tsx "paste multiline text" (upstream eaa7fa32a,
+    // b55c9ee92): the text pastes as one element, which the toast's button
+    // splits into its lines (`layout_text_lines`, as `splitTextIntoLines`
+    // does). The toast, the layer order of the lines and letting go of bound
+    // arrows are the editor's (B3).
+
+    /// The text pasted at `at` as one element, and split from the toast.
+    fn paste_and_split(text: &str, app: &AppState, at: Point, max_width: f64, m: &dyn Measure, frame_at: &dyn Fn(Point) -> Option<String>) -> (Element, Vec<Element>) {
+        let p = text_elements_from_paste(text, false, at, app, max_width, m, frame_at);
+        assert_eq!(p.elements.len(), 1);
+        let pasted = p.elements[0].clone();
+        let lines = layout_text_lines(&pasted, m, frame_at).expect("a text of several lines");
+        (pasted, lines)
+    }
+    fn original(e: &Element) -> &str { &e.text().unwrap().original_text }
+    fn close(a: f64, b: f64) { assert!((a - b).abs() < 0.005, "{a} not close to {b}"); }
+
     #[test]
-    fn paste_text_as_lines() {
+    fn paste_multiline_text_as_one_element_split_into_its_lines() {
         setup();
-        let mut p = Paste::new(vec![]);
-        p.paste("sajgfakfn\naaksfnknas\nakefnkasf", false, [0., 0.], None);
-        assert_eq!(p.els().len(), 3);
-        let mut p = Paste::new(vec![]);
-        p.paste("\n\nsajgfakfn\n\n\naaksfnknas\n\nakefnkasf\n\n\n", false, [0., 0.], None);
-        assert_eq!(p.els().len(), 3);
-        let mut p = Paste::new(vec![]);
-        p.paste("\n\n\n\n\n", false, [0., 0.], None);
-        assert_eq!(p.els().len(), 0);
+        let text = "sajgfakfn\n\n  aaksfnknas\nakefnkasf\n";
+        let (pasted, lines) = paste_and_split(text, &AppState::default(), [0., 0.], 10000., M, &|_| None);
+        assert_eq!(original(&pasted), text.trim());
+        // blank lines dropped, the indentation kept, where the pasted text was
+        assert_eq!(lines.iter().map(original).collect::<Vec<_>>(), ["sajgfakfn", "  aaksfnknas", "akefnkasf"]);
+        close(lines[0].x, pasted.x);
+        close(lines[0].y, pasted.y);
+        // a plain paste, too, is one element
         let mut p = Paste::new(vec![]);
         p.paste("sajgfakfn\naaksfnknas\nakefnkasf", true, [0., 0.], None);
         assert_eq!(p.els().len(), 1);
     }
 
     #[test]
-    fn paste_text_spacing() {
+    fn paste_nothing_for_only_new_lines() {
+        setup();
+        let mut p = Paste::new(vec![]);
+        p.paste("\n\n\n\n\n", false, [0., 0.], None);
+        assert_eq!(p.els().len(), 0);
+    }
+
+    #[test]
+    fn split_lines_are_half_a_line_height_apart_ignoring_blank_lines() {
         setup();
         let app = AppState::default();
-        let lh = get_line_height_in_px(app.current_item_font_size, get_line_height(app.current_item_font_family)) + 10.;
-        let mut p = Paste::new(vec![]);
-        p.paste("hkhkjhki\njgkjhffjh\njgkjhffjh", false, [100., 100.], None);
-        let els = p.els().to_vec();
-        let y0 = get_element_bounds(&els[0], &els, false)[1];
-        for (i, e) in els.iter().enumerate().skip(1) { assert_eq!(get_element_bounds(e, &els, false)[1], y0 + lh * i as f64); }
-        let mut p = Paste::new(vec![]);
-        p.paste("hkhkjhki\n\njgkjhffjh", false, [100., 100.], None);
-        let els = p.els().to_vec();
-        assert_eq!(get_element_bounds(&els[1], &els, false)[1], get_element_bounds(&els[0], &els, false)[1] + lh * 2.);
+        let lh = get_line_height_in_px(app.current_item_font_size, get_line_height(app.current_item_font_family));
+        let (_, lines) = paste_and_split("hkhkjhki\njgkjhffjh\n\n\njgkjhffjh", &app, [100., 100.], 10000., M, &|_| None);
+        assert_eq!(lines.len(), 3);
+        for (i, l) in lines.iter().enumerate().skip(1) { close(l.y, lines[0].y + lh * 1.5 * i as f64); }
+    }
+
+    #[test]
+    fn split_lines_are_aligned_as_the_text_is() {
+        for align in [TextAlign::Left, TextAlign::Center, TextAlign::Right] {
+            setup();
+            let app = AppState { current_item_text_align: align, ..AppState::default() };
+            let (pasted, lines) = paste_and_split("short\nmuch longer line", &app, [0., 0.], 10000., M, &|_| None);
+            let edge = |e: &Element| match align { TextAlign::Left => e.x, TextAlign::Right => e.x + e.width, _ => e.x + e.width / 2. };
+            assert_eq!(pasted.text().unwrap().text_align, align);
+            assert!(lines.iter().all(|l| l.text().unwrap().text_align == align));
+            assert!(lines[0].width < lines[1].width);
+            close(edge(&lines[0]), edge(&pasted));
+            close(edge(&lines[1]), edge(&pasted));
+        }
+    }
+
+    #[test]
+    fn split_lines_that_wrap_stack_without_overlap_wrapped_as_they_were() {
+        setup();
+        let long = "Excalidraw is an opensource virtual collaborative whiteboard for sketching hand-drawn like diagrams!";
+        let (pasted, lines) = paste_and_split(&format!("short\n{long}\n{long} {long}\nshort"), &AppState::default(), [0., 0.], 120., M, &|_| None);
+        assert!(!pasted.text().unwrap().auto_resize);
+        assert_eq!(lines.iter().map(|l| l.text().unwrap().text.as_str()).collect::<Vec<_>>().join("\n"), pasted.text().unwrap().text);
+        assert_eq!(lines.iter().map(|l| l.text().unwrap().auto_resize).collect::<Vec<_>>(), [true, false, false, true]);
+        assert!(lines[2].height > lines[1].height);
+        let t = lines[0].text().unwrap();
+        let gap = get_line_height_in_px(t.font_size, t.line_height) / 2.;
+        for i in 1..lines.len() { close(lines[i].y, lines[i - 1].y + lines[i - 1].height + gap); }
+    }
+
+    /// Kerning: a row is narrower than its characters are one by one, as a
+    /// long word is measured when broken up (upstream's custom metrics).
+    struct Kerned;
+    impl Measure for Kerned {
+        fn line_width(&self, t: &str, _: Font) -> f64 { let n = t.encode_utf16().count() as f64; n * 10. - (n - 1.).max(0.) }
+    }
+
+    #[test]
+    fn split_lines_keep_the_wrapping_they_had() {
+        setup();
+        let (pasted, lines) = paste_and_split("abcdefghijklmnopqrstuvwx\nshort", &AppState::default(), [0., 0.], 120., &Kerned, &|_| None);
+        let rows: Vec<&str> = pasted.text().unwrap().text.split('\n').collect();
+        assert!(rows.len() > 2);
+        assert!(rows[0].len() as f64 * 10. > pasted.width);
+        assert_eq!(lines.iter().map(|l| l.text().unwrap().text.as_str()).collect::<Vec<_>>().join("\n"), pasted.text().unwrap().text);
+    }
+
+    #[test]
+    fn a_split_line_that_left_the_frame_is_out_of_it() {
+        setup();
+        // four lines fit the frame, not so half a line height apart
+        let frame_at = |p: Point| (p[0] >= 200. && p[0] <= 400. && p[1] >= 240. && p[1] <= 360.).then(|| "frame".to_string());
+        let (pasted, lines) = paste_and_split("a\nb\nc\nd", &AppState::default(), [300., 300.], 10000., M, &frame_at);
+        assert_eq!(pasted.frame_id.as_deref(), Some("frame"));
+        assert_eq!(lines.iter().map(|l| l.frame_id.as_deref()).collect::<Vec<_>>(), [Some("frame"), Some("frame"), Some("frame"), None]);
+    }
+
+    #[test]
+    fn rows_of_a_wrapped_line_with_composed_characters() {
+        setup();
+        // e + a combining accent: one character in the rows
+        let (_, lines) = paste_and_split("Excalidraw is an opensource virtual cafe\u{301} whiteboard\nTAIL", &AppState::default(), [0., 0.], 120., M, &|_| None);
+        assert_eq!(lines.len(), 2);
+        assert!(!lines[0].text().unwrap().auto_resize);
+        assert_eq!(lines[1].text().unwrap().text, "TAIL");
+    }
+
+    #[test]
+    fn lines_pasted_split_are_centered_at_the_pointer_whatever_blank_lines() {
+        setup();
+        let app = AppState { split_on_paste: true, ..AppState::default() };
+        let p = text_elements_from_paste(&format!("first{}second", "\n".repeat(50)), true, [300., 300.], &app, 10000., M, &|_| None);
+        assert_eq!(p.elements.len(), 2);
+        let [x1, y1, x2, y2] = get_common_bounds(p.elements.iter(), &p.elements);
+        close((x1 + x2) / 2., 300.);
+        close((y1 + y2) / 2., 300.);
+        // the text as one element, for the toast to offer
+        assert_eq!(p.single.map(|s| s.text().unwrap().original_text.clone()), Some(format!("first{}second", "\n".repeat(50))));
+    }
+
+    #[test]
+    fn joining_split_lines_puts_the_text_where_they_are() {
+        setup();
+        let app = AppState { current_item_text_align: TextAlign::Right, ..AppState::default() };
+        let p = text_elements_from_paste("short\nmuch longer line", true, [0., 0.], &app, 10000., M, &|_| None);
+        let mut lines = p.elements.clone();
+        for l in &mut lines { l.x += 50.; l.y += 30.; }
+        let refs: Vec<&Element> = lines.iter().collect();
+        let single = single_text_in_place_of_lines(&refs, p.single.as_ref().unwrap(), &|_| None).unwrap();
+        // at the first line's top, right-aligned with it
+        close(single.y, lines[0].y);
+        close(single.x + single.width, lines[0].x + lines[0].width);
     }
 
     fn bound_text_clip(ty: &str) -> String {

@@ -31,7 +31,7 @@ pub fn exclude_elements_in_frames_from_selection<'a>(selected: &[&'a Element]) -
 pub fn get_elements_within_selection<'e>(elements: &'e [Element], selection: &Element, map: &dyn ElementsMap, exclude_elements_in_frames: bool, mode: BBoxMode) -> Vec<&'e Element> {
     let [x1, y1, x2, y2, ..] = get_element_absolute_coords(selection, map, false);
     let ignore = should_ignore_element_from_selection;
-    let q = OverlapQuery { bounds: [x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)], mode, exclude_elements_in_frames, ignore: Some(&ignore), include_stroke: true };
+    let q = OverlapQuery { bounds: [x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)], mode, exclude_elements_in_frames, ignore: Some(&ignore), include_stroke: true, by_visible_part: true };
     elements_overlapping_bbox(elements, map, &q)
 }
 

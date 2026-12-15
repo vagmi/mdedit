@@ -1,4 +1,4 @@
-//! Groups. Port of Excalidraw `packages/element/src/groups.ts` @ 3a317b5,
+//! Groups. Port of Excalidraw `packages/element/src/groups.ts` @ 0d9da45,
 //! with `selectGroupsForSelectedElements` from
 //! `excalidraw/components/App.selection.ts` (uncached: the cache only keeps
 //! React identities stable).
@@ -82,7 +82,11 @@ fn groups_outside_editing<'a>(e: &'a Element, editing: Option<&str>) -> &'a [Str
 pub fn select_groups_from_given_elements(elements: &[Element], s: &GroupSelection) -> BTreeMap<String, bool> {
     let mut next = GroupSelection { selected_group_ids: BTreeMap::new(), ..s.clone() };
     for e in elements.iter().filter(|e| !e.is_deleted) {
-        if let Some(g) = groups_outside_editing(e, s.editing_group_id.as_deref()).last() { next = select_group(g, &next, elements); }
+        if let Some(g) = groups_outside_editing(e, s.editing_group_id.as_deref()).last() {
+            // already selected: nothing to add (upstream 2c3dcc06e, against lag with large groups)
+            if next.selected_group_ids.get(g) == Some(&true) { continue; }
+            next = select_group(g, &next, elements);
+        }
     }
     next.selected_group_ids
 }

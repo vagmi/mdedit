@@ -84,7 +84,7 @@ mod board {
     fn overlap(mode: BBoxMode) -> Vec<String> {
         let els = vec![rect(110., 110., 100., 100.), rect(10., 10., 85., 85.), rect(-10., -10., 110., 110.), rect(-10., -10., 50., 50.)];
         let ids: Vec<String> = els.iter().map(|e| e.id.clone()).collect();
-        let q = OverlapQuery { bounds: [0., 0., 100., 100.], mode, exclude_elements_in_frames: false, ignore: None, include_stroke: true };
+        let q = OverlapQuery { bounds: [0., 0., 100., 100.], mode, exclude_elements_in_frames: false, ignore: None, include_stroke: true, by_visible_part: true };
         elements_overlapping_bbox(&els, &els, &q).iter().map(|e| ids.iter().position(|i| *i == e.id).unwrap().to_string()).collect()
     }
 
