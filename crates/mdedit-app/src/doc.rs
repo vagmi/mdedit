@@ -94,6 +94,8 @@ pub struct Doc {
     autosave: Option<Task<()>>,
     /// Note names for resolving wikilinks; replaced when the vault changes.
     names: Arc<NameIndex>,
+    /// Pictures of the boards a note embeds.
+    pictures: Arc<crate::board_pictures::BoardPictures>,
 }
 
 /// A note's editor and preview.
@@ -115,12 +117,14 @@ impl EventEmitter<DocEvent> for Doc {}
 
 impl Doc {
     /// `text` and `hash` come from [`Vault::read_note`].
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         vault: Vault,
         path: String,
         text: String,
         hash: String,
         names: Arc<NameIndex>,
+        pictures: Arc<crate::board_pictures::BoardPictures>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -167,6 +171,7 @@ impl Doc {
             save_error: None,
             autosave: None,
             names,
+            pictures,
         };
         this.refresh_frontmatter(cx);
         this
@@ -179,6 +184,7 @@ impl Doc {
         file: BoardFile,
         hash: String,
         names: Arc<NameIndex>,
+        pictures: Arc<crate::board_pictures::BoardPictures>,
         cx: &mut Context<Self>,
     ) -> Self {
         let fonts = BOARD_FONTS.with(Rc::clone);
@@ -210,6 +216,7 @@ impl Doc {
             save_error: None,
             autosave: None,
             names,
+            pictures,
         }
     }
 
@@ -518,6 +525,8 @@ impl Doc {
         let root: PathBuf = self.vault.root().to_path_buf();
         let remote_images = self.vault.config().preview.remote_images;
         let image_note = self.path.clone();
+        let pictures = self.pictures.clone();
+        let dark = cx.theme().is_dark();
         let link_note = self.path.clone();
         let this = cx.entity().downgrade();
 
@@ -535,6 +544,11 @@ impl Doc {
             .image_source(move |uri| {
                 let blocked = || ImageSource::from(PathBuf::new());
                 match classify_image(uri.as_ref(), &image_note) {
+                    // a board shows as its picture (painted in the background)
+                    ImageRef::Vault(rel) if is_board(&rel) => pictures
+                        .picture(&rel, dark)
+                        .map(ImageSource::from)
+                        .unwrap_or_else(blocked),
                     ImageRef::Vault(rel) => paths::to_abs(&root, &rel)
                         .map(ImageSource::from)
                         .unwrap_or_else(|_| blocked()),

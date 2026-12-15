@@ -22,15 +22,16 @@ use mdedit_core::{
 };
 use mdedit_markdown::{LinkTarget, VaultIndex};
 
+use crate::board_pictures::BoardPictures;
 use crate::dialogs;
 use crate::doc::{Doc, DocEvent, ViewMode};
 use crate::palette::Palette;
 use crate::quick_open::{Choice, QuickOpen};
 use crate::search_panel::{SearchEvent, SearchPanel};
 use crate::{
-    CloseTab, CloseVault, CommandPalette, CycleView, NewFolder, NewNote, NextTab, OpenFolder,
-    PreviousTab, QuickOpenFile, Quit, Save, SearchVault, ShowEditor, ShowFiles, ShowLinks,
-    ShowPreview, ShowSplit, ShowTags,
+    CloseTab, CloseVault, CommandPalette, CycleView, NewBoard, NewFolder, NewNote, NextTab,
+    OpenFolder, PreviousTab, QuickOpenFile, Quit, Save, SearchVault, ShowEditor, ShowFiles,
+    ShowLinks, ShowPreview, ShowSplit, ShowTags,
 };
 use anyhow::Context as _;
 
@@ -53,6 +54,8 @@ pub struct Workspace {
     doc_subscriptions: HashMap<EntityId, Subscription>,
     active: Option<usize>,
     names: Arc<NameIndex>,
+    /// Pictures of boards embedded in notes.
+    pictures: Arc<BoardPictures>,
     /// Every file in the vault, for the quick switcher.
     files: Arc<Vec<String>>,
     /// Links, tags and headings of every note; built in the background.
@@ -114,6 +117,25 @@ impl Workspace {
             }
         });
 
+        // a finished board picture repaints the open notes
+        let (pictures, painted) = BoardPictures::new(vault.clone());
+        let pictures_task = cx.spawn_in(window, async move |this, cx| {
+            while painted.recv().await.is_ok() {
+                while painted.try_recv().is_ok() {}
+                let alive = this.update(cx, |this, cx| {
+                    for doc in &this.docs {
+                        doc.update(cx, |_, cx| cx.notify());
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        });
+        // pictures no note showed for a month go
+        let sweep = pictures.clone();
+        cx.background_spawn(async move { sweep.sweep(30) }).detach();
+
         let search = cx.new(|cx| SearchPanel::new(vault.root().to_path_buf(), window, cx));
         subscriptions.push(cx.subscribe_in(
             &search,
@@ -132,6 +154,7 @@ impl Workspace {
             doc_subscriptions: HashMap::new(),
             active: None,
             names: Arc::new(NameIndex::default()),
+            pictures,
             files: Arc::new(Vec::new()),
             index: VaultIndex::default(),
             index_ready: false,
@@ -140,7 +163,7 @@ impl Workspace {
             open_tag: None,
             focus_handle: cx.focus_handle(),
             _watcher: watcher,
-            _tasks: vec![events_task],
+            _tasks: vec![events_task, pictures_task],
             _subscriptions: subscriptions,
         };
         this.refresh_tree(cx);
@@ -385,12 +408,13 @@ impl Workspace {
         let (text, hash) = self.vault.read_note(&path)?;
         let vault = self.vault.clone();
         let names = self.names.clone();
+        let pictures = self.pictures.clone();
         let doc = if crate::doc::is_board(&path) {
             let file = board_model::file::BoardFile::from_file(&text)
                 .with_context(|| format!("{path} doesn't read as an Excalidraw board"))?;
-            cx.new(|cx| Doc::new_board(vault, path, file, hash, names, cx))
+            cx.new(|cx| Doc::new_board(vault, path, file, hash, names, pictures, cx))
         } else {
-            cx.new(|cx| Doc::new(vault, path, text, hash, names, window, cx))
+            cx.new(|cx| Doc::new(vault, path, text, hash, names, pictures, window, cx))
         };
         let subscription = cx.subscribe_in(
             &doc,
@@ -572,6 +596,42 @@ impl Workspace {
         );
     }
 
+    /// Asks for a name and makes an empty `.excalidraw` board in `folder`.
+    fn new_board_in(&mut self, folder: String, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        let hint = format!(
+            "In {}",
+            if folder.is_empty() {
+                "the vault root"
+            } else {
+                &folder
+            }
+        );
+        dialogs::prompt_text(
+            window,
+            cx,
+            "New board",
+            hint,
+            "Untitled",
+            "Create",
+            move |name, window, cx| {
+                let this = this
+                    .upgrade()
+                    .ok_or_else(|| anyhow::anyhow!("vault closed"))?;
+                this.update(cx, |this, cx| {
+                    let empty = board_model::file::BoardFile::from_file(EMPTY_BOARD)?.file_json();
+                    let path =
+                        this.vault
+                            .create_file(&folder, Some(&name), ".excalidraw", &empty)?;
+                    this.refresh_tree(cx);
+                    this.reveal(&path, cx);
+                    this.open_path(&path, window, cx);
+                    Ok(())
+                })
+            },
+        );
+    }
+
     fn new_folder_in(&mut self, folder: String, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
         let hint = format!(
@@ -667,6 +727,11 @@ impl Workspace {
         self.new_note_in(folder, window, cx);
     }
 
+    fn on_new_board(&mut self, _: &NewBoard, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = self.target_folder(cx);
+        self.new_board_in(folder, window, cx);
+    }
+
     fn on_new_folder(&mut self, _: &NewFolder, window: &mut Window, cx: &mut Context<Self>) {
         let folder = self.target_folder(cx);
         self.new_folder_in(folder, window, cx);
@@ -745,6 +810,7 @@ impl Workspace {
             ("Open file…".into(), Box::new(QuickOpenFile)),
             ("Search in vault".into(), Box::new(SearchVault)),
             ("New note".into(), Box::new(NewNote)),
+            ("New board".into(), Box::new(NewBoard)),
             ("New folder".into(), Box::new(NewFolder)),
             ("Save".into(), Box::new(Save)),
             ("Close tab".into(), Box::new(CloseTab)),
@@ -886,6 +952,11 @@ impl Workspace {
                     PopupMenuItem::new("New note")
                         .icon(IconName::Plus)
                         .on_click(act(Workspace::new_note_in)),
+                )
+                .item(
+                    PopupMenuItem::new("New board")
+                        .icon(IconName::Plus)
+                        .on_click(act(Workspace::new_board_in)),
                 )
                 .item(
                     PopupMenuItem::new("New folder")
@@ -1303,6 +1374,7 @@ impl Render for Workspace {
             .size_full()
             .on_action(cx.listener(Self::on_save))
             .on_action(cx.listener(Self::on_new_note))
+            .on_action(cx.listener(Self::on_new_board))
             .on_action(cx.listener(Self::on_new_folder))
             .on_action(cx.listener(Self::on_close_tab))
             .on_action(cx.listener(Self::on_next_tab))
@@ -1329,6 +1401,10 @@ impl Render for Workspace {
             )
     }
 }
+
+/// What a new board starts as: Excalidraw's empty scene.
+const EMPTY_BOARD: &str =
+    r#"{"type":"excalidraw","version":2,"elements":[],"appState":{},"files":{}}"#;
 
 fn collect_files(nodes: &[Node], out: &mut Vec<String>) {
     for node in nodes {

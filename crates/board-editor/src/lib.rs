@@ -13,6 +13,7 @@ pub mod keys;
 pub mod overlay;
 pub mod picture;
 pub mod prefs;
+pub mod raster;
 pub mod run;
 pub mod text_editor;
 pub mod tools;

@@ -1,5 +1,6 @@
 mod app;
 mod assets;
+mod board_pictures;
 mod dialogs;
 mod doc;
 mod palette;
@@ -20,6 +21,7 @@ actions!(
         CloseVault,
         Save,
         NewNote,
+        NewBoard,
         NewFolder,
         CloseTab,
         NextTab,
@@ -74,6 +76,7 @@ fn main() {
                 Menu::new("mdedit").items([MenuItem::action("Quit mdedit", Quit)]),
                 Menu::new("File").items([
                     MenuItem::action("New Note", NewNote),
+                    MenuItem::action("New Board", NewBoard),
                     MenuItem::action("New Folder", NewFolder),
                     MenuItem::action("Save", Save),
                     MenuItem::separator(),

@@ -22,19 +22,19 @@ tiny-skia-path = "0.12"
 # The gpui view (feature `gpui`): gpui 0.3 and its components, as mdedit-app uses them.
 gpui-kit = { version = "1.0.0", optional = true }
 # SVG pictures in boards, rasterized for the view.
-resvg = { version = "0.51", default-features = false, features = ["raster-images", "text", "system-fonts"], optional = true }
+# Pictures of boards (`raster`: embeds, copies as PNG) and the SVG pictures in them.
+tiny-skia = "0.12"
+resvg = { version = "0.51", default-features = false, features = ["raster-images", "text", "system-fonts"] }
 anyhow = { workspace = true, optional = true }
 
 [features]
 default = ["gpui"]
-gpui = ["dep:gpui-kit", "dep:resvg", "dep:anyhow"]
+gpui = ["dep:gpui-kit", "dep:anyhow"]
 
 [dev-dependencies]
 anyhow.workspace = true
 serde_json.workspace = true
-# The test-only raster backend compared with upstream's canvas (tests/common/raster.rs).
-tiny-skia = "0.12"
-# Rasterizes SVG images and both sides of the SVG export comparison (tests/oracle_render.rs); fonts only those a test loads.
+# Both sides of the SVG export comparison (tests/oracle_render.rs) use resvg; fonts only those a test loads.
 resvg = { version = "0.51", default-features = false, features = ["text", "fontdb", "raster-images"] }
 
 [lints.clippy]

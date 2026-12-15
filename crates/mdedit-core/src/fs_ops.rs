@@ -81,6 +81,34 @@ impl Vault {
         Ok(rel)
     }
 
+    /// Creates a file with `contents` in `folder`, named `name` (default
+    /// "Untitled") with `ext` added when missing, numbered if the name is
+    /// taken. Returns the new file's path.
+    pub fn create_file(
+        &self,
+        folder: &str,
+        name: Option<&str>,
+        ext: &str,
+        contents: &str,
+    ) -> anyhow::Result<String> {
+        let stem = name
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .unwrap_or("Untitled");
+        let stem = stem.strip_suffix(ext).unwrap_or(stem);
+        let rel = self.unique_path(folder, stem, ext)?;
+        let path = paths::to_abs(self.root(), &rel)?;
+        fs::create_dir_all(path.parent().unwrap())?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .with_context(|| format!("creating {rel}"))?;
+        file.write_all(contents.as_bytes())
+            .with_context(|| format!("writing {rel}"))?;
+        Ok(rel)
+    }
+
     /// Creates a folder in `folder`, numbering the name if it is taken.
     pub fn create_folder(&self, folder: &str, name: Option<&str>) -> anyhow::Result<String> {
         let name = name
@@ -168,6 +196,17 @@ mod tests {
     #[test]
     fn create_numbers_duplicates() {
         let (_d, v) = vault();
+        assert_eq!(
+            v.create_file("b", Some("Plan.excalidraw"), ".excalidraw", "{}")
+                .unwrap(),
+            "b/Plan.excalidraw"
+        );
+        assert_eq!(
+            v.create_file("b", Some("Plan"), ".excalidraw", "{}")
+                .unwrap(),
+            "b/Plan 1.excalidraw"
+        );
+        assert_eq!(v.read_note("b/Plan.excalidraw").unwrap().0, "{}");
         assert_eq!(v.create_note("", None).unwrap(), "Untitled.md");
         assert_eq!(v.create_note("", None).unwrap(), "Untitled 1.md");
         assert_eq!(

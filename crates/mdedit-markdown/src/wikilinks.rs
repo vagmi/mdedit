@@ -3,6 +3,8 @@
 //! - `[[Note]]`, `[[Note|label]]`, `[[Note#Heading]]` -> `mdedit://note/<path>`
 //! - an unresolved `[[Name]]` -> `mdedit://new/<Name>` (clicking creates it)
 //! - `![[image.png]]` -> an image at `mdedit://file/<path>`
+//! - `![[board.excalidraw]]` -> that image, linked to the board (the preview
+//!   shows the board's picture; a click opens it)
 //!
 //! Text inside code spans, code blocks and raw HTML is left alone.
 
@@ -104,7 +106,12 @@ fn render(link: &WikiLink, resolve: &impl Fn(&str) -> Option<String>) -> String 
         && let Some(path) = &resolved
         && !path.to_lowercase().ends_with(".md")
     {
-        return format!("![{display}]({}{})", scheme::FILE, encode(path));
+        let image = format!("![{display}]({}{})", scheme::FILE, encode(path));
+        // a board's picture opens the board when clicked
+        if path.to_lowercase().ends_with(".excalidraw") {
+            return format!("[{image}]({}{})", scheme::NOTE, encode(path));
+        }
+        return image;
     }
     let url = match resolved {
         Some(path) => {
@@ -156,6 +163,7 @@ mod tests {
         match name.to_lowercase().as_str() {
             "plan" => Some("projects/My Plan.md".into()),
             "cat.png" => Some("assets/cat.png".into()),
+            "plan.excalidraw" => Some("boards/plan.excalidraw".into()),
             _ => None,
         }
     }
@@ -173,6 +181,10 @@ mod tests {
         assert_eq!(
             rewrite_wikilinks("![[cat.png]]", resolve),
             "![cat.png](mdedit://file/assets/cat.png)"
+        );
+        assert_eq!(
+            rewrite_wikilinks("![[plan.excalidraw]]", resolve),
+            "[![plan.excalidraw](mdedit://file/boards/plan.excalidraw)](mdedit://note/boards/plan.excalidraw)"
         );
         assert_eq!(
             rewrite_wikilinks("[[Someday]]", resolve),
