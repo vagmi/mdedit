@@ -22,7 +22,7 @@ pub struct Heading {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NoteInfo {
-    /// Names from `[[wikilinks]]` (and `![[embeds]]` of notes), unresolved.
+    /// Names from `[[wikilinks]]` (and `![[embeds]]` of notes and boards), unresolved.
     pub wikilinks: Vec<String>,
     /// Vault paths of notes reached by ordinary relative links.
     pub links: Vec<String>,
@@ -48,8 +48,12 @@ pub fn extract(source: &str, note_path: &str) -> NoteInfo {
     let mut tags = TagSet::default();
 
     for link in find_wikilinks(source) {
-        let is_note =
-            !link.embed || !link.name.contains('.') || link.name.to_lowercase().ends_with(".md");
+        // embeds of notes and boards are links; of other files (pictures), not
+        let lower = link.name.to_lowercase();
+        let is_note = !link.embed
+            || !link.name.contains('.')
+            || lower.ends_with(".md")
+            || lower.ends_with(".excalidraw");
         if !link.name.is_empty() && is_note && !info.wikilinks.contains(&link.name) {
             info.wikilinks.push(link.name);
         }
@@ -81,8 +85,20 @@ pub fn extract(source: &str, note_path: &str) -> NoteInfo {
                     });
                 }
             }
-            Event::Start(Tag::Link { dest_url, .. }) => {
-                if let Some(LinkTarget::Note { path, .. }) = classify_link(&dest_url, note_path)
+            Event::Start(Tag::Link { ref dest_url, .. })
+            | Event::Start(Tag::Image { ref dest_url, .. }) => {
+                // links to notes, and links to and pictures of boards
+                let image = matches!(event, Event::Start(Tag::Image { .. }));
+                let target = match classify_link(dest_url, note_path) {
+                    Some(LinkTarget::Note { path, .. }) if !image => Some(path),
+                    Some(LinkTarget::File { path })
+                        if path.to_lowercase().ends_with(".excalidraw") =>
+                    {
+                        Some(path)
+                    }
+                    _ => None,
+                };
+                if let Some(path) = target
                     && path != note_path
                     && !info.links.contains(&path)
                 {
@@ -350,6 +366,14 @@ mod tests {
     use mdedit_core::Node;
 
     const NOTE: &str = "---\ntags: [project, Draft]\n---\n# Plan #urgent\n\nSee [[Ideas]], [[Ideas#Top|top]], ![[cat.png]] and [old](../old.md).\nIssue #42 is not a tag but #area/home is; so is #Project.\nhttp://x.org/#frag and C# are not.\n\n```\n#notatag [[NotALink]]\n```\n\n## Next steps\n";
+
+    #[test]
+    fn board_embeds_and_links_count() {
+        let src = "![[plan.excalidraw]] and ![[cat.png]], [flow](boards/flow.excalidraw), ![](sketch.excalidraw)\n";
+        let info = extract(src, "Notes.md");
+        assert_eq!(info.wikilinks, ["plan.excalidraw"]);
+        assert_eq!(info.links, ["boards/flow.excalidraw", "sketch.excalidraw"]);
+    }
 
     #[test]
     fn extracts_links_tags_and_headings() {

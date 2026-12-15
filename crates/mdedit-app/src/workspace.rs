@@ -405,6 +405,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<Entity<Doc>> {
+        if crate::doc::is_picture(&path) {
+            let hash = self.vault.file_hash(&path)?;
+            let (vault, names, pictures) = (
+                self.vault.clone(),
+                self.names.clone(),
+                self.pictures.clone(),
+            );
+            let doc = cx.new(|cx| Doc::new_picture(vault, path, hash, names, pictures, cx));
+            return Ok(doc);
+        }
         let (text, hash) = self.vault.read_note(&path)?;
         let vault = self.vault.clone();
         let names = self.names.clone();
@@ -688,6 +698,26 @@ impl Workspace {
         );
     }
 
+    /// Moves `path` (a file or folder) into `folder` ("" for the vault
+    /// root), keeping its name; never over an existing one.
+    fn move_into(&mut self, path: &str, folder: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let to = paths::join(folder, paths::file_name(path));
+        if to == path || paths::is_within(folder, path) {
+            return;
+        }
+        match self.vault.rename(path, &to) {
+            Ok(to) => {
+                self.docs_moved(path, &to, cx);
+                if !folder.is_empty() {
+                    self.expanded.insert(folder.to_string());
+                }
+                self.reveal(&to, cx);
+                cx.notify();
+            }
+            Err(err) => window.push_notification(Notification::error(format!("{err:#}")), cx),
+        }
+    }
+
     fn trash_path(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
         let name = paths::file_name(&path).to_string();
@@ -918,9 +948,26 @@ impl Workspace {
                 label.trim_end_matches(".md").to_string().into()
             };
             let this = this.clone();
+            let dragged = DraggedPath {
+                path: path.to_string(),
+                label: label.clone(),
+            };
+            let drop_target = is_folder.then(|| (path.to_string(), this.clone()));
+            let accent = theme.accent;
             ListItem::new(ix)
                 .pl(px(8. + 14. * entry.depth() as f32))
                 .py_0p5()
+                // drag a row onto a folder (or the vault's name) to move it
+                .on_drag(dragged, |d, _, _, cx| {
+                    cx.new(|_| DragLabel(d.label.clone()))
+                })
+                .when_some(drop_target, |row, (folder, ws)| {
+                    row.drag_over::<DraggedPath>(move |style, _, _, _| style.bg(accent))
+                        .on_drop(move |d: &DraggedPath, window, cx| {
+                            ws.update(cx, |ws, cx| ws.move_into(&d.path, &folder, window, cx))
+                                .ok();
+                        })
+                })
                 .child(
                     h_flex()
                         .gap_1p5()
@@ -999,12 +1046,22 @@ impl Workspace {
                     .border_color(theme.border)
                     .child(
                         div()
+                            .id("vault-root")
                             .flex_1()
+                            .rounded_sm()
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.muted_foreground)
                             .truncate()
-                            .child(self.vault.name().to_uppercase()),
+                            .child(self.vault.name().to_uppercase())
+                            // a drop on the vault's name moves to the root
+                            .drag_over::<DraggedPath>({
+                                let accent = theme.accent;
+                                move |style, _, _, _| style.bg(accent)
+                            })
+                            .on_drop(cx.listener(|this, d: &DraggedPath, window, cx| {
+                                this.move_into(&d.path, "", window, cx)
+                            })),
                     )
                     .child(
                         Button::new("new-note")
@@ -1284,7 +1341,7 @@ impl Workspace {
             .when(
                 self.active
                     .and_then(|ix| self.docs.get(ix))
-                    .is_some_and(|d| !d.read(cx).is_board()),
+                    .is_some_and(|d| d.read(cx).mode().is_some()),
                 |bar| bar.suffix(self.render_view_switch(cx)),
             )
             .on_click(cx.listener(|this, ix: &usize, window, cx| this.activate(*ix, window, cx)))
@@ -1412,5 +1469,30 @@ fn collect_files(nodes: &[Node], out: &mut Vec<String>) {
             Some(children) => collect_files(children, out),
             None => out.push(node.path.clone()),
         }
+    }
+}
+
+/// A file or folder being dragged in the tree.
+struct DraggedPath {
+    path: String,
+    label: SharedString,
+}
+
+/// What follows the pointer while a row is dragged.
+struct DragLabel(SharedString);
+
+impl Render for DragLabel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .text_sm()
+            .shadow_md()
+            .child(self.0.clone())
     }
 }

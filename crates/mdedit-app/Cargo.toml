@@ -16,3 +16,6 @@ board-editor = { path = "../board-editor" }
 anyhow.workspace = true
 async-channel.workspace = true
 gpui-kit = { version = "1.0.0", features = ["syntect"] }
+
+[dev-dependencies]
+tempfile.workspace = true

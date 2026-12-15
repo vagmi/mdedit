@@ -86,6 +86,7 @@ impl SearchPanel {
         let opts = SearchOptions {
             regex: self.regex,
             case_sensitive: self.match_case.then_some(true),
+            text_of: Some(board_text),
             ..Default::default()
         };
         let root = self.root.clone();
@@ -313,4 +314,19 @@ impl Render for SearchPanel {
                     .children(rows),
             )
     }
+}
+
+/// A board is searched by the text on it (labels, texts, frame names), not
+/// by its JSON.
+fn board_text(rel: &str, abs: &std::path::Path) -> Option<String> {
+    if !crate::doc::is_board(rel) {
+        return None;
+    }
+    let json = std::fs::read_to_string(abs).ok()?;
+    // a file that isn't a board after all is searched as it is
+    Some(
+        board_model::file::BoardFile::from_file(&json)
+            .ok()?
+            .plain_text(),
+    )
 }

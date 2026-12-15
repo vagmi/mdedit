@@ -14,7 +14,7 @@ use crate::paths;
 /// Lines longer than this are cut down around the first match.
 const MAX_LINE_CHARS: usize = 240;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct SearchOptions {
     /// Treat the query as a regular expression rather than literal text.
     pub regex: bool,
@@ -23,7 +23,14 @@ pub struct SearchOptions {
     pub case_sensitive: Option<bool>,
     /// Stop after this many matching lines in total.
     pub max_lines: usize,
+    /// What to search in place of a file's bytes: given the vault path and
+    /// the file, the text it holds (a board's labels rather than its JSON),
+    /// or None to search the file as it is.
+    pub text_of: Option<TextOf>,
 }
+
+/// See [`SearchOptions::text_of`].
+pub type TextOf = fn(&str, &Path) -> Option<String>;
 
 impl Default for SearchOptions {
     fn default() -> Self {
@@ -31,6 +38,7 @@ impl Default for SearchOptions {
             regex: false,
             case_sensitive: None,
             max_lines: 2000,
+            text_of: None,
         }
     }
 }
@@ -109,7 +117,11 @@ pub fn search(
             Ok(total < opts.max_lines && !cancel.load(Ordering::Relaxed))
         });
         // Unreadable files are skipped rather than failing the whole search.
-        if searcher.search_path(&matcher, &abs, sink).is_ok() && !lines.is_empty() {
+        let searched = match opts.text_of.and_then(|f| f(&rel, &abs)) {
+            Some(text) => searcher.search_slice(&matcher, text.as_bytes(), sink),
+            None => searcher.search_path(&matcher, &abs, sink),
+        };
+        if searched.is_ok() && !lines.is_empty() {
             results.files.push(FileMatches { path: rel, lines });
         }
     }
@@ -200,6 +212,27 @@ mod tests {
         let res = run(dir.path(), "Hello", SearchOptions::default());
         assert_eq!(res.files.len(), 1);
         assert_eq!(res.files[0].lines.len(), 1);
+    }
+
+    #[test]
+    fn text_of_replaces_what_a_file_is_searched_as() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("a.board"), "{\"text\":\"hello\"}\n").unwrap();
+        fs::write(root.join("b.md"), "hello\n").unwrap();
+        fn text_of(rel: &str, _: &Path) -> Option<String> {
+            rel.ends_with(".board")
+                .then(|| "line one\nsays hello".to_string())
+        }
+        let opts = SearchOptions {
+            text_of: Some(text_of),
+            ..Default::default()
+        };
+        let r = search(root, "hello", &opts, &AtomicBool::new(false)).unwrap();
+        let board = r.files.iter().find(|f| f.path == "a.board").unwrap();
+        assert_eq!(board.lines[0].line, 2);
+        assert_eq!(board.lines[0].text, "says hello");
+        assert!(r.files.iter().any(|f| f.path == "b.md"));
     }
 
     #[test]

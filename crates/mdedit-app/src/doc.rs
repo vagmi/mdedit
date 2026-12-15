@@ -63,9 +63,14 @@ pub fn is_board(path: &str) -> bool {
     path.to_lowercase().ends_with(".excalidraw")
 }
 
+/// Whether a path opens as a picture.
+pub fn is_picture(path: &str) -> bool {
+    crate::attachments::is_image(std::path::Path::new(path))
+}
+
 /// Whether a path opens in a tab (else with the system's app).
 pub fn opens_in_tab(path: &str) -> bool {
-    path.to_lowercase().ends_with(".md") || is_board(path)
+    is_picture(path) || path.to_lowercase().ends_with(".md") || is_board(path)
 }
 
 thread_local! {
@@ -79,6 +84,11 @@ enum Body {
     Board {
         view: Entity<BoardView>,
         _subscription: Subscription,
+    },
+    /// A picture, shown as it is (never written).
+    Picture {
+        image: Option<Arc<Image>>,
+        focus: FocusHandle,
     },
 }
 
@@ -220,17 +230,44 @@ impl Doc {
         }
     }
 
+    /// A picture tab: the file at `path`, shown fit to the tab.
+    pub fn new_picture(
+        vault: Vault,
+        path: String,
+        hash: String,
+        names: Arc<NameIndex>,
+        pictures: Arc<crate::board_pictures::BoardPictures>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let image = read_picture(&vault, &path);
+        Self {
+            vault,
+            path,
+            body: Body::Picture {
+                image,
+                focus: cx.focus_handle(),
+            },
+            disk_hash: hash,
+            dirty: false,
+            external: None,
+            save_error: None,
+            autosave: None,
+            names,
+            pictures,
+        }
+    }
+
     fn note(&self) -> Option<&Note> {
         match &self.body {
             Body::Note(n) => Some(n),
-            Body::Board { .. } => None,
+            _ => None,
         }
     }
 
     fn note_mut(&mut self) -> Option<&mut Note> {
         match &mut self.body {
             Body::Note(n) => Some(n),
-            Body::Board { .. } => None,
+            _ => None,
         }
     }
 
@@ -239,6 +276,7 @@ impl Doc {
         match &self.body {
             Body::Note(n) => n.editor.read(cx).value().to_string(),
             Body::Board { view, .. } => view.read(cx).file().file_json(),
+            Body::Picture { .. } => unreachable!("pictures are never saved"),
         }
     }
 
@@ -249,10 +287,6 @@ impl Doc {
     pub fn title(&self) -> &str {
         let name = paths::file_name(&self.path);
         name.strip_suffix(".md").unwrap_or(name)
-    }
-
-    pub fn is_board(&self) -> bool {
-        matches!(self.body, Body::Board { .. })
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -266,6 +300,7 @@ impl Doc {
                 let focus = view.read(cx).focus_handle().clone();
                 focus.focus(window, cx);
             }
+            Body::Picture { focus, .. } => focus.focus(window, cx),
             Body::Note(n) if n.mode == ViewMode::Preview => n.preview_focus.focus(window, cx),
             Body::Note(n) => n.editor.update(cx, |editor, cx| editor.focus(window, cx)),
         }
@@ -366,6 +401,10 @@ impl Doc {
     /// means "keep mine".
     pub fn save(&mut self, cx: &mut Context<Self>) -> anyhow::Result<()> {
         self.autosave = None;
+        // a picture is only shown: ⌘S must never write it as text
+        if matches!(self.body, Body::Picture { .. }) {
+            return Ok(());
+        }
         let text = self.contents(cx);
         let result = self.vault.write_note(&self.path, &text);
         match &result {
@@ -423,6 +462,12 @@ impl Doc {
             Body::Note(n) => n
                 .editor
                 .update(cx, |editor, cx| editor.set_value(text, window, cx)),
+            Body::Picture { .. } => {
+                let image = read_picture(&self.vault, &self.path);
+                if let Body::Picture { image: shown, .. } = &mut self.body {
+                    *shown = image;
+                }
+            }
             Body::Board { view, .. } => match BoardFile::from_file(&text) {
                 // the scene comes in as a collaborator's: no undo step, the view kept
                 Ok(file) => view.update(cx, |v, cx| v.reload(&file, window, cx)),
@@ -455,7 +500,11 @@ impl Doc {
     }
 
     fn kind(&self) -> &'static str {
-        if self.is_board() { "board" } else { "note" }
+        match self.body {
+            Body::Note(_) => "note",
+            Body::Board { .. } => "board",
+            Body::Picture { .. } => "picture",
+        }
     }
 
     fn render_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -513,12 +562,56 @@ impl Doc {
 }
 
 impl Doc {
-    fn render_editor(n: &Note) -> impl IntoElement {
-        div()
-            .size_full()
-            .px_4()
-            .py_2()
-            .child(Editor::new(&n.editor).bordered(false).h_full())
+    fn render_editor(n: &Note, cx: &mut Context<Self>) -> impl IntoElement {
+        // a pasted picture (or picture file) becomes a file next to the note
+        let doc = cx.entity().downgrade();
+        let editor =
+            Editor::new(&n.editor)
+                .bordered(false)
+                .h_full()
+                .on_paste(move |item, window, cx| {
+                    let Some(pasted) = crate::attachments::from_clipboard(item) else {
+                        return false;
+                    };
+                    doc.update(cx, |doc, cx| doc.paste_attachments(pasted, window, cx))
+                        .unwrap_or(false)
+                });
+        div().size_full().px_4().py_2().child(editor)
+    }
+
+    /// Saves pasted pictures next to the note and inserts their embeds.
+    fn paste_attachments(
+        &mut self,
+        pasted: Vec<crate::attachments::Pasted>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(n) = self.note() else { return false };
+        let editor = n.editor.clone();
+        match crate::attachments::store(
+            &self.vault,
+            &self.path,
+            pasted,
+            std::time::SystemTime::now(),
+        ) {
+            Ok(embeds) => {
+                editor.update(cx, |e, cx| e.replace(embeds, window, cx));
+                self.dirty = true;
+                self.schedule_autosave(cx);
+                self.schedule_preview(cx);
+                cx.notify();
+            }
+            Err(err) => {
+                use gpui_kit::component::WindowExt as _;
+                window.push_notification(
+                    gpui_kit::component::notification::Notification::error(format!(
+                        "Could not paste the picture: {err:#}"
+                    )),
+                    cx,
+                );
+            }
+        }
+        true
     }
 
     fn render_preview(&self, n: &Note, cx: &mut Context<Self>) -> impl IntoElement {
@@ -584,11 +677,33 @@ impl Render for Doc {
                 view.update(cx, |v, cx| v.set_dark(dark, cx));
                 view.into_any_element()
             }
+            Body::Picture { image, focus } => div()
+                .id(("picture", cx.entity_id()))
+                .track_focus(focus)
+                .size_full()
+                .p_6()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(cx.theme().muted.opacity(0.4))
+                .map(|this| match image {
+                    Some(image) => this.child(
+                        img(image.clone())
+                            .max_w_full()
+                            .max_h_full()
+                            .object_fit(ObjectFit::ScaleDown),
+                    ),
+                    None => this
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("This picture can't be read."),
+                })
+                .into_any_element(),
             Body::Note(n) => match n.mode {
-                ViewMode::Editor => Self::render_editor(n).into_any_element(),
+                ViewMode::Editor => Self::render_editor(n, cx).into_any_element(),
                 ViewMode::Preview => self.render_preview(n, cx).into_any_element(),
                 ViewMode::Split => h_resizable(("doc-split", cx.entity_id()))
-                    .child(resizable_panel().child(Self::render_editor(n)))
+                    .child(resizable_panel().child(Self::render_editor(n, cx)))
                     .child(
                         resizable_panel().child(
                             div()
@@ -606,6 +721,25 @@ impl Render for Doc {
             .children(self.render_banner(cx))
             .child(div().flex_1().min_h_0().child(body))
     }
+}
+
+/// A picture file's bytes as a gpui image (a new one each read, so a
+/// picture changed on disk shows changed).
+fn read_picture(vault: &Vault, path: &str) -> Option<Arc<Image>> {
+    let abs = paths::to_abs(vault.root(), path).ok()?;
+    let bytes = std::fs::read(abs).ok()?;
+    let ext = path.rsplit('.').next()?.to_lowercase();
+    let format = match ext.as_str() {
+        "png" => ImageFormat::Png,
+        "jpg" | "jpeg" => ImageFormat::Jpeg,
+        "gif" => ImageFormat::Gif,
+        "webp" => ImageFormat::Webp,
+        "svg" => ImageFormat::Svg,
+        "bmp" => ImageFormat::Bmp,
+        "tif" | "tiff" => ImageFormat::Tiff,
+        _ => return None,
+    };
+    Some(Arc::new(Image::from_bytes(format, bytes)))
 }
 
 /// The note's source as the preview renders it.

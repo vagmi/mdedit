@@ -1,5 +1,6 @@
 mod app;
 mod assets;
+mod attachments;
 mod board_pictures;
 mod dialogs;
 mod doc;
@@ -10,7 +11,7 @@ mod search_panel;
 mod welcome;
 mod workspace;
 
-use gpui_kit::component::TitleBar;
+use gpui_kit::component::{TitleBar, input};
 use gpui_kit::*;
 
 actions!(
@@ -83,6 +84,17 @@ fn main() {
                     MenuItem::action("Open Folder…", OpenFolder),
                     MenuItem::action("Close Tab", CloseTab),
                     MenuItem::action("Close Vault", CloseVault),
+                ]),
+                // the editor's own actions: a note's text field takes them
+                Menu::new("Edit").items([
+                    MenuItem::action("Undo", input::Undo),
+                    MenuItem::action("Redo", input::Redo),
+                    MenuItem::separator(),
+                    MenuItem::action("Cut", input::Cut),
+                    MenuItem::action("Copy", input::Copy),
+                    MenuItem::action("Paste", input::Paste),
+                    MenuItem::separator(),
+                    MenuItem::action("Select All", input::SelectAll),
                 ]),
                 Menu::new("Go").items([
                     MenuItem::action("Open File…", QuickOpenFile),

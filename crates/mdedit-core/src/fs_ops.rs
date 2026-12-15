@@ -31,6 +31,14 @@ impl Vault {
         Ok((String::from_utf8_lossy(&bytes).into_owned(), hash))
     }
 
+    /// A file's content hash, as `read_note` and `check_disk` compute it,
+    /// without reading it as text (a picture).
+    pub fn file_hash(&self, rel: &str) -> anyhow::Result<String> {
+        let path = paths::to_abs(self.root(), rel)?;
+        let bytes = fs::read(&path).with_context(|| format!("reading {rel}"))?;
+        Ok(content_hash(&bytes))
+    }
+
     /// Writes a note atomically (temp file + rename) and returns its hash.
     pub fn write_note(&self, rel: &str, text: &str) -> anyhow::Result<String> {
         let path = paths::to_abs(self.root(), rel)?;
@@ -91,6 +99,17 @@ impl Vault {
         ext: &str,
         contents: &str,
     ) -> anyhow::Result<String> {
+        self.create_file_bytes(folder, name, ext, contents.as_bytes())
+    }
+
+    /// [`create_file`](Self::create_file) with any bytes (a picture).
+    pub fn create_file_bytes(
+        &self,
+        folder: &str,
+        name: Option<&str>,
+        ext: &str,
+        contents: &[u8],
+    ) -> anyhow::Result<String> {
         let stem = name
             .map(str::trim)
             .filter(|n| !n.is_empty())
@@ -104,7 +123,7 @@ impl Vault {
             .create_new(true)
             .open(&path)
             .with_context(|| format!("creating {rel}"))?;
-        file.write_all(contents.as_bytes())
+        file.write_all(contents)
             .with_context(|| format!("writing {rel}"))?;
         Ok(rel)
     }
