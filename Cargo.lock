@@ -830,8 +830,10 @@ dependencies = [
 name = "board-editor"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "base64 0.22.1",
  "board-model",
+ "gpui-kit",
  "harfrust 0.16.2",
  "image",
  "read-fonts 0.47.0",
@@ -840,6 +842,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tiny-skia",
+ "tiny-skia-path",
 ]
 
 [[package]]

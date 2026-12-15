@@ -173,7 +173,7 @@ pub fn hover(me: &mut Editor, p: [f64; 2], mods: Mods) {
             let hit = get_hovered_element_for_binding(p, me.scene.elements_including_deleted(), &me.scene, me.app.zoom).cloned();
             let next = hit.filter(|h| !is_point_in_element(p, h, &me.scene)).map(|h| SuggestedBinding {
                 mid_point: get_snap_outline_mid_point(p, &h, &me.scene, me.app.zoom, me.app.current_item_arrow_type == ArrowType::Elbow), element: h.id.clone(), inside: false });
-            if next != me.suggested { me.suggested = next;  }
+            if next != me.suggested { me.suggested = next; me.fx.redraw = true; }
         }
         return;
     };
@@ -212,7 +212,8 @@ pub fn hover(me: &mut Editor, p: [f64; 2], mods: Mods) {
             me.suggested = s;
         }
     }
-    
+    // the line follows the pointer: upstream re-renders on every move
+    me.fx.redraw = true;
 }
 
 /// `actionFinalize` with the pointer (a click that ends the element).

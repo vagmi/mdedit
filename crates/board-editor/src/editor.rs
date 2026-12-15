@@ -513,6 +513,13 @@ impl Editor {
         if ty == ToolType::Image { self.fx.pick_images = true; }
     }
 
+    /// The tool bar picks a tool (`setActiveTool`).
+    pub fn pick_tool(&mut self, t: Tool) -> Effects {
+        self.fx = Effects::default();
+        self.set_tool(t);
+        std::mem::take(&mut self.fx)
+    }
+
     /// `run`: one user action (toolbar, panel, menu or shortcut).
     pub(crate) fn run(&mut self, a: BoardAction) { crate::run::run(self, a) }
 
