@@ -1,0 +1,558 @@
+{
+ "name": "flip an arrow horizontally and vertically",
+ "source": "@excalidraw/excalidraw@0d9da45 (upstream test helpers)",
+ "snapshots": [
+  {
+   "step": 5,
+   "saved": {
+    "type": "excalidraw",
+    "version": 2,
+    "source": "http://localhost:3000",
+    "elements": [
+     {
+      "id": "id0",
+      "type": "arrow",
+      "x": 299.5485128577053,
+      "y": 100,
+      "width": 200,
+      "height": 100,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "index": "a0",
+      "roundness": {
+       "type": 2
+      },
+      "seed": 1278240551,
+      "version": 7,
+      "versionNonce": 915032327,
+      "isDeleted": false,
+      "boundElements": null,
+      "updated": 1,
+      "created": 1,
+      "link": null,
+      "locked": false,
+      "points": [
+       [
+        0,
+        0
+       ],
+       [
+        -200,
+        100
+       ]
+      ],
+      "startBinding": null,
+      "endBinding": null,
+      "startArrowhead": null,
+      "endArrowhead": "arrow",
+      "elbowed": false
+     }
+    ],
+    "appState": {
+     "gridSize": 20,
+     "gridStep": 5,
+     "gridModeEnabled": false,
+     "viewBackgroundColor": "#ffffff",
+     "lockedMultiSelections": {}
+    },
+    "files": {}
+   },
+   "reloaded": {
+    "type": "excalidraw",
+    "version": 2,
+    "source": "http://localhost:3000",
+    "elements": [
+     {
+      "id": "id0",
+      "type": "arrow",
+      "x": 299.5485128577053,
+      "y": 100,
+      "width": 200,
+      "height": 100,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "index": "a0",
+      "roundness": {
+       "type": 2
+      },
+      "seed": 1278240551,
+      "version": 7,
+      "versionNonce": 915032327,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1,
+      "created": 1,
+      "link": null,
+      "locked": false,
+      "points": [
+       [
+        0,
+        0
+       ],
+       [
+        -200,
+        100
+       ]
+      ],
+      "startBinding": null,
+      "endBinding": null,
+      "startArrowhead": null,
+      "endArrowhead": "arrow",
+      "elbowed": false
+     }
+    ],
+    "appState": {
+     "gridSize": 20,
+     "gridStep": 5,
+     "gridModeEnabled": false,
+     "viewBackgroundColor": "#ffffff",
+     "lockedMultiSelections": {}
+    },
+    "files": {}
+   },
+   "elements": [
+    {
+     "id": "id0",
+     "type": "arrow",
+     "x": 299.5485128577053,
+     "y": 100,
+     "width": 200,
+     "height": 100,
+     "angle": 0,
+     "strokeColor": "#1e1e1e",
+     "backgroundColor": "transparent",
+     "fillStyle": "solid",
+     "strokeWidth": 2,
+     "strokeStyle": "solid",
+     "roughness": 1,
+     "opacity": 100,
+     "groupIds": [],
+     "frameId": null,
+     "index": "a0",
+     "roundness": {
+      "type": 2
+     },
+     "seed": 1278240551,
+     "version": 7,
+     "versionNonce": 915032327,
+     "isDeleted": false,
+     "boundElements": null,
+     "updated": 1,
+     "created": 1,
+     "link": null,
+     "locked": false,
+     "points": [
+      [
+       0,
+       0
+      ],
+      [
+       -200,
+       100
+      ]
+     ],
+     "startBinding": null,
+     "endBinding": null,
+     "startArrowhead": null,
+     "endArrowhead": "arrow",
+     "elbowed": false
+    }
+   ],
+   "selectedElementIds": [
+    "id0"
+   ],
+   "editingGroupId": null,
+   "selectedLinearElement": {
+    "elementId": "id0",
+    "isEditing": false
+   },
+   "activeTool": "selection",
+   "undo": 2,
+   "redo": 0
+  },
+  {
+   "step": 6,
+   "saved": {
+    "type": "excalidraw",
+    "version": 2,
+    "source": "http://localhost:3000",
+    "elements": [
+     {
+      "id": "id0",
+      "type": "arrow",
+      "x": 299.5485128577053,
+      "y": 200.53584570482374,
+      "width": 200,
+      "height": 100,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "index": "a0",
+      "roundness": {
+       "type": 2
+      },
+      "seed": 1278240551,
+      "version": 9,
+      "versionNonce": 289600103,
+      "isDeleted": false,
+      "boundElements": null,
+      "updated": 1,
+      "created": 1,
+      "link": null,
+      "locked": false,
+      "points": [
+       [
+        0,
+        0
+       ],
+       [
+        -200,
+        -100
+       ]
+      ],
+      "startBinding": null,
+      "endBinding": null,
+      "startArrowhead": null,
+      "endArrowhead": "arrow",
+      "elbowed": false
+     }
+    ],
+    "appState": {
+     "gridSize": 20,
+     "gridStep": 5,
+     "gridModeEnabled": false,
+     "viewBackgroundColor": "#ffffff",
+     "lockedMultiSelections": {}
+    },
+    "files": {}
+   },
+   "reloaded": {
+    "type": "excalidraw",
+    "version": 2,
+    "source": "http://localhost:3000",
+    "elements": [
+     {
+      "id": "id0",
+      "type": "arrow",
+      "x": 299.5485128577053,
+      "y": 200.53584570482374,
+      "width": 200,
+      "height": 100,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "index": "a0",
+      "roundness": {
+       "type": 2
+      },
+      "seed": 1278240551,
+      "version": 9,
+      "versionNonce": 289600103,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1,
+      "created": 1,
+      "link": null,
+      "locked": false,
+      "points": [
+       [
+        0,
+        0
+       ],
+       [
+        -200,
+        -100
+       ]
+      ],
+      "startBinding": null,
+      "endBinding": null,
+      "startArrowhead": null,
+      "endArrowhead": "arrow",
+      "elbowed": false
+     }
+    ],
+    "appState": {
+     "gridSize": 20,
+     "gridStep": 5,
+     "gridModeEnabled": false,
+     "viewBackgroundColor": "#ffffff",
+     "lockedMultiSelections": {}
+    },
+    "files": {}
+   },
+   "elements": [
+    {
+     "id": "id0",
+     "type": "arrow",
+     "x": 299.5485128577053,
+     "y": 200.53584570482374,
+     "width": 200,
+     "height": 100,
+     "angle": 0,
+     "strokeColor": "#1e1e1e",
+     "backgroundColor": "transparent",
+     "fillStyle": "solid",
+     "strokeWidth": 2,
+     "strokeStyle": "solid",
+     "roughness": 1,
+     "opacity": 100,
+     "groupIds": [],
+     "frameId": null,
+     "index": "a0",
+     "roundness": {
+      "type": 2
+     },
+     "seed": 1278240551,
+     "version": 9,
+     "versionNonce": 289600103,
+     "isDeleted": false,
+     "boundElements": null,
+     "updated": 1,
+     "created": 1,
+     "link": null,
+     "locked": false,
+     "points": [
+      [
+       0,
+       0
+      ],
+      [
+       -200,
+       -100
+      ]
+     ],
+     "startBinding": null,
+     "endBinding": null,
+     "startArrowhead": null,
+     "endArrowhead": "arrow",
+     "elbowed": false
+    }
+   ],
+   "selectedElementIds": [
+    "id0"
+   ],
+   "editingGroupId": null,
+   "selectedLinearElement": {
+    "elementId": "id0",
+    "isEditing": false
+   },
+   "activeTool": "selection",
+   "undo": 3,
+   "redo": 0
+  },
+  {
+   "step": "end",
+   "saved": {
+    "type": "excalidraw",
+    "version": 2,
+    "source": "http://localhost:3000",
+    "elements": [
+     {
+      "id": "id0",
+      "type": "arrow",
+      "x": 299.5485128577053,
+      "y": 200.53584570482374,
+      "width": 200,
+      "height": 100,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "index": "a0",
+      "roundness": {
+       "type": 2
+      },
+      "seed": 1278240551,
+      "version": 9,
+      "versionNonce": 289600103,
+      "isDeleted": false,
+      "boundElements": null,
+      "updated": 1,
+      "created": 1,
+      "link": null,
+      "locked": false,
+      "points": [
+       [
+        0,
+        0
+       ],
+       [
+        -200,
+        -100
+       ]
+      ],
+      "startBinding": null,
+      "endBinding": null,
+      "startArrowhead": null,
+      "endArrowhead": "arrow",
+      "elbowed": false
+     }
+    ],
+    "appState": {
+     "gridSize": 20,
+     "gridStep": 5,
+     "gridModeEnabled": false,
+     "viewBackgroundColor": "#ffffff",
+     "lockedMultiSelections": {}
+    },
+    "files": {}
+   },
+   "reloaded": {
+    "type": "excalidraw",
+    "version": 2,
+    "source": "http://localhost:3000",
+    "elements": [
+     {
+      "id": "id0",
+      "type": "arrow",
+      "x": 299.5485128577053,
+      "y": 200.53584570482374,
+      "width": 200,
+      "height": 100,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "index": "a0",
+      "roundness": {
+       "type": 2
+      },
+      "seed": 1278240551,
+      "version": 9,
+      "versionNonce": 289600103,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1,
+      "created": 1,
+      "link": null,
+      "locked": false,
+      "points": [
+       [
+        0,
+        0
+       ],
+       [
+        -200,
+        -100
+       ]
+      ],
+      "startBinding": null,
+      "endBinding": null,
+      "startArrowhead": null,
+      "endArrowhead": "arrow",
+      "elbowed": false
+     }
+    ],
+    "appState": {
+     "gridSize": 20,
+     "gridStep": 5,
+     "gridModeEnabled": false,
+     "viewBackgroundColor": "#ffffff",
+     "lockedMultiSelections": {}
+    },
+    "files": {}
+   },
+   "elements": [
+    {
+     "id": "id0",
+     "type": "arrow",
+     "x": 299.5485128577053,
+     "y": 200.53584570482374,
+     "width": 200,
+     "height": 100,
+     "angle": 0,
+     "strokeColor": "#1e1e1e",
+     "backgroundColor": "transparent",
+     "fillStyle": "solid",
+     "strokeWidth": 2,
+     "strokeStyle": "solid",
+     "roughness": 1,
+     "opacity": 100,
+     "groupIds": [],
+     "frameId": null,
+     "index": "a0",
+     "roundness": {
+      "type": 2
+     },
+     "seed": 1278240551,
+     "version": 9,
+     "versionNonce": 289600103,
+     "isDeleted": false,
+     "boundElements": null,
+     "updated": 1,
+     "created": 1,
+     "link": null,
+     "locked": false,
+     "points": [
+      [
+       0,
+       0
+      ],
+      [
+       -200,
+       -100
+      ]
+     ],
+     "startBinding": null,
+     "endBinding": null,
+     "startArrowhead": null,
+     "endArrowhead": "arrow",
+     "elbowed": false
+    }
+   ],
+   "selectedElementIds": [
+    "id0"
+   ],
+   "editingGroupId": null,
+   "selectedLinearElement": {
+    "elementId": "id0",
+    "isEditing": false
+   },
+   "activeTool": "selection",
+   "undo": 3,
+   "redo": 0
+  }
+ ]
+}

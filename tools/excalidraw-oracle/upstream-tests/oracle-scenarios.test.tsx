@@ -14,7 +14,7 @@ import { serializeAsJSON } from "../data/json";
 
 import { API } from "./helpers/api";
 import { Keyboard, Pointer } from "./helpers/ui";
-import { render, unmountComponent } from "./test-utils";
+import { fireEvent, render, unmountComponent } from "./test-utils";
 
 unmountComponent();
 
@@ -43,10 +43,26 @@ const snapshot = (step: number | "end") => ({
   elements: JSON.parse(JSON.stringify(h.elements)),
   selectedElementIds: Object.keys(h.state.selectedElementIds).filter((id) => h.state.selectedElementIds[id]).sort(),
   editingGroupId: h.state.editingGroupId,
+  selectedLinearElement: h.state.selectedLinearElement ? { elementId: h.state.selectedLinearElement.elementId, isEditing: !!h.state.selectedLinearElement.isEditing } : null,
   activeTool: h.state.activeTool.type,
   undo: API.getUndoStack().length,
   redo: API.getRedoStack().length,
 });
+
+// A key as a browser sends it: `key` (a letter upper-cased with Shift) and
+// `code` together; upstream's `Keyboard.keyPress` sends only `key`, which
+// keyTests reading `code` (flip, ...) miss.
+const CODES: Record<string, string> = {
+  "[": "BracketLeft", "]": "BracketRight", "-": "Minus", "=": "Equal", "/": "Slash", "?": "Slash", "'": "Quote",
+  ",": "Comma", ".": "Period", " ": "Space",
+};
+const codeOf = (k: string) => /^[a-z]$/i.test(k) ? `Key${k.toUpperCase()}` : /^[0-9]$/.test(k) ? `Digit${k}` : CODES[k] ?? k;
+const pressKey = (k: string, mods: Step["mods"]) => {
+  const shiftKey = !!mods?.includes("shift");
+  const init = { key: /^[a-z]$/i.test(k) && shiftKey ? k.toUpperCase() : k, code: codeOf(k), shiftKey, altKey: !!mods?.includes("alt"), ctrlKey: !!mods?.includes("mod") };
+  fireEvent.keyDown(document, init);
+  fireEvent.keyUp(document, init);
+};
 
 const withMods = (mods: Step["mods"], cb: () => void) => {
   if (!mods?.length) return cb();
@@ -67,7 +83,7 @@ describe("oracle scenarios", () => {
       const snaps: ReturnType<typeof snapshot>[] = [];
       (scenario.steps as Step[]).forEach((s, i) => {
         withMods(s.mods, () => {
-          if (s.key) Keyboard.keyPress(s.key);
+          if (s.key) pressKey(s.key, s.mods);
           if (s.down) mouse.downAt(...s.down);
           if (s.move) mouse.moveTo(...s.move);
           if (s.up) mouse.upAt(...s.up);

@@ -130,6 +130,7 @@
     "id0"
    ],
    "editingGroupId": null,
+   "selectedLinearElement": null,
    "activeTool": "selection",
    "undo": 1,
    "redo": 0
@@ -350,6 +351,7 @@
     "id3"
    ],
    "editingGroupId": null,
+   "selectedLinearElement": null,
    "activeTool": "selection",
    "undo": 2,
    "redo": 0
@@ -570,6 +572,7 @@
     "id3"
    ],
    "editingGroupId": null,
+   "selectedLinearElement": null,
    "activeTool": "selection",
    "undo": 3,
    "redo": 0

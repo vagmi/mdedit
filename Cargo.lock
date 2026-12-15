@@ -833,9 +833,11 @@ dependencies = [
  "base64 0.22.1",
  "board-model",
  "harfrust 0.16.2",
+ "image",
  "read-fonts 0.47.0",
  "resvg 0.51.0",
  "rustc-hash 2.1.4",
+ "serde",
  "serde_json",
  "tiny-skia",
 ]

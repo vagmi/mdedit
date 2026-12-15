@@ -1,0 +1,53 @@
+{
+ "name": "duplicate, select all, delete, undo",
+ "steps": [
+  {
+   "key": "r"
+  },
+  {
+   "down": [
+    100,
+    100
+   ]
+  },
+  {
+   "move": [
+    150.0,
+    150.0
+   ]
+  },
+  {
+   "move": [
+    200,
+    200
+   ]
+  },
+  {
+   "up": [
+    200,
+    200
+   ]
+  },
+  {
+   "key": "d",
+   "mods": [
+    "mod"
+   ],
+   "snap": true
+  },
+  {
+   "key": "a",
+   "mods": [
+    "mod"
+   ],
+   "snap": true
+  },
+  {
+   "key": "Delete",
+   "snap": true
+  },
+  {
+   "undo": true
+  }
+ ]
+}

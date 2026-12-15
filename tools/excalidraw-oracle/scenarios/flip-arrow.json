@@ -1,0 +1,46 @@
+{
+ "name": "flip an arrow horizontally and vertically",
+ "steps": [
+  {
+   "key": "a"
+  },
+  {
+   "down": [
+    100,
+    100
+   ]
+  },
+  {
+   "move": [
+    200.0,
+    150.0
+   ]
+  },
+  {
+   "move": [
+    300,
+    200
+   ]
+  },
+  {
+   "up": [
+    300,
+    200
+   ]
+  },
+  {
+   "key": "h",
+   "mods": [
+    "shift"
+   ],
+   "snap": true
+  },
+  {
+   "key": "v",
+   "mods": [
+    "shift"
+   ],
+   "snap": true
+  }
+ ]
+}

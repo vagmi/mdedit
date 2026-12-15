@@ -1,0 +1,69 @@
+{
+ "name": "resize with shift keeps the aspect ratio",
+ "steps": [
+  {
+   "key": "r"
+  },
+  {
+   "down": [
+    100,
+    100
+   ]
+  },
+  {
+   "move": [
+    180.0,
+    150.0
+   ]
+  },
+  {
+   "move": [
+    260,
+    200
+   ]
+  },
+  {
+   "up": [
+    260,
+    200
+   ]
+  },
+  {
+   "down": [
+    264,
+    204
+   ],
+   "mods": [
+    "shift"
+   ]
+  },
+  {
+   "move": [
+    300,
+    220
+   ],
+   "mods": [
+    "shift"
+   ]
+  },
+  {
+   "move": [
+    360,
+    240
+   ],
+   "mods": [
+    "shift"
+   ]
+  },
+  {
+   "up": [
+    360,
+    240
+   ],
+   "mods": [
+    "shift"
+   ],
+   "snap": true
+  }
+ ]
+}

@@ -1,0 +1,45 @@
+{
+ "name": "a line drawn click by click, finished with Escape",
+ "steps": [
+  {
+   "key": "l"
+  },
+  {
+   "click": [
+    100,
+    100
+   ]
+  },
+  {
+   "move": [
+    200,
+    150
+   ]
+  },
+  {
+   "click": [
+    200,
+    150
+   ]
+  },
+  {
+   "move": [
+    300,
+    100
+   ]
+  },
+  {
+   "click": [
+    300,
+    100
+   ]
+  },
+  {
+   "key": "Escape",
+   "snap": true
+  },
+  {
+   "key": "Escape"
+  }
+ ]
+}

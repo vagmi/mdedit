@@ -1322,6 +1322,8 @@ impl Store {
     pub fn schedule_action(&mut self, a: CaptureUpdateAction) { self.scheduled_macro.insert(rank(a)); }
     /// `scheduleCapture`.
     pub fn schedule_capture(&mut self) { self.schedule_action(CaptureUpdateAction::Immediately) }
+    /// Whether an action or a micro action waits for the next commit.
+    pub fn has_scheduled(&self) -> bool { !self.scheduled_macro.is_empty() || !self.scheduled_micro.is_empty() }
 
     /// `scheduleMicroAction` with elements / app state: the change from the
     /// current scene state (`current_*`) to the given one is fixed now and
