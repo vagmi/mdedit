@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# The sync plugin is a wasm guest; build it explicitly for the wasm target.
+default-members = [
+    "crates/mdedit-core",
+    "crates/mdedit-markdown",
+    "crates/mdedit-plugin-host",
+    "crates/mdedit-app",
+    "crates/mdedit-sync-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+mdedit-core = { path = "crates/mdedit-core" }
+
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+dirs = "6"
+tempfile = "3"

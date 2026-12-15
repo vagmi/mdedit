@@ -1,0 +1,14 @@
+[package]
+name = "mdedit-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "mdedit"
+path = "src/main.rs"
+
+[dependencies]
+mdedit-core.workspace = true
+anyhow.workspace = true
+gpui-kit = { version = "1.0.0", features = ["syntect"] }

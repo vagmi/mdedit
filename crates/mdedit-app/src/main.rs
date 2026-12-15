@@ -1,0 +1,60 @@
+mod app;
+mod welcome;
+mod workspace;
+
+use gpui_kit::component::TitleBar;
+use gpui_kit::*;
+
+actions!(mdedit, [Quit, OpenFolder, CloseVault]);
+
+fn main() {
+    // `mdedit [folder]` opens the folder as a vault straight away.
+    let initial_vault = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+
+            cx.bind_keys([
+                KeyBinding::new("cmd-q", Quit, None),
+                KeyBinding::new("cmd-shift-o", OpenFolder, None),
+                KeyBinding::new("cmd-shift-w", CloseVault, None),
+            ]);
+            cx.on_action(|_: &Quit, cx| cx.quit());
+            cx.set_menus(vec![
+                Menu::new("mdedit").items([MenuItem::action("Quit mdedit", Quit)]),
+                Menu::new("File").items([
+                    MenuItem::action("Open Folder…", OpenFolder),
+                    MenuItem::action("Close Vault", CloseVault),
+                ]),
+            ]);
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(1200.), px(800.)),
+                    cx,
+                ))),
+                window_min_size: Some(size(px(640.), px(420.))),
+                ..TitleBar::window_options()
+            };
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                cx.new(|cx| {
+                    let mut app = app::MdeditApp::new(window, cx);
+                    if let Some(path) = &initial_vault {
+                        app.open_vault(path, window, cx);
+                    }
+                    app
+                })
+            })
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
+}
