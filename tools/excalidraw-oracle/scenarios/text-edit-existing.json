@@ -1,0 +1,36 @@
+{
+ "name": "double click a text to edit it again",
+ "steps": [
+  {
+   "key": "t"
+  },
+  {
+   "click": [
+    100,
+    100
+   ]
+  },
+  {
+   "type": "First"
+  },
+  {
+   "key": "Escape"
+  },
+  {
+   "key": "Escape"
+  },
+  {
+   "dblclick": [
+    110,
+    110
+   ]
+  },
+  {
+   "type": "Second line\nand more"
+  },
+  {
+   "key": "Escape",
+   "snap": true
+  }
+ ]
+}

@@ -43,8 +43,6 @@ pub fn up(me: &mut Editor, mut g: EraserGesture, p: [f64; 2]) {
     if erase_elements(&mut me.scene, &pending) {
         me.app.selected_element_ids.retain(|id| !pending.contains(id));
         me.commit(Some(CaptureUpdateAction::Immediately));
-    } else {
-        
     }
 }
 

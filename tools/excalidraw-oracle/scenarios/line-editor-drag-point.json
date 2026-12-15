@@ -1,0 +1,65 @@
+{
+ "name": "Enter on a line opens its editor; drag a point",
+ "steps": [
+  {
+   "key": "l"
+  },
+  {
+   "down": [
+    100,
+    100
+   ]
+  },
+  {
+   "move": [
+    200.0,
+    150.0
+   ]
+  },
+  {
+   "move": [
+    300,
+    200
+   ]
+  },
+  {
+   "up": [
+    300,
+    200
+   ]
+  },
+  {
+   "key": "Enter",
+   "snap": true
+  },
+  {
+   "down": [
+    300,
+    200
+   ]
+  },
+  {
+   "move": [
+    320,
+    260
+   ]
+  },
+  {
+   "move": [
+    350,
+    300
+   ]
+  },
+  {
+   "up": [
+    350,
+    300
+   ],
+   "snap": true
+  },
+  {
+   "key": "Escape",
+   "snap": true
+  }
+ ]
+}

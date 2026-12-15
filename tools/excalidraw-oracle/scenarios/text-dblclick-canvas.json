@@ -1,0 +1,18 @@
+{
+ "name": "a double click on the canvas makes a text",
+ "steps": [
+  {
+   "dblclick": [
+    300,
+    300
+   ]
+  },
+  {
+   "type": "Hi there"
+  },
+  {
+   "key": "Escape",
+   "snap": true
+  }
+ ]
+}

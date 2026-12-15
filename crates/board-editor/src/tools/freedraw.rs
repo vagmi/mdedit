@@ -1,13 +1,10 @@
-//! The pen, after Excalidraw `App.tsx` @ 3a317b5
-//! (`handleFreeDrawElementOnPointerDown`, the freedraw branches of the
-//! pointer move / up handlers, `actionFinalize`). A mouse has no pressure:
-//! `simulatePressure` is set and the outline (core `freehand.rs`) thins the
-//! stroke by speed. A Force Touch trackpad does (GPUI's `MousePressureEvent`,
-//! macOS only): once it reports one the stroke records `pressures`, one per
-//! point, as upstream does with `event.pressure` (the points so far take the
-//! first; the force-click stage counts as full pressure). Pens and tablets
-//! report none through GPUI, and the pointer counts as a mouse, so the
-//! streamline stays `DEFAULT_STROKE_STREAMLINE`. The tool stays on after a stroke.
+//! The pen, after Excalidraw `App.tsx` (`handleFreeDrawElementOnPointerDown`,
+//! the freedraw branches of the pointer move / up handlers, `actionFinalize`)
+//! (from quiet-md's `tools/freedraw.rs`). Pressure is the pointer's, read as
+//! upstream reads `event.pressure`: 0.5 (a mouse) simulates it (the outline,
+//! the model's `freehand.rs`, thins the stroke by speed); anything else is
+//! recorded per point. A trackpad's force readings come as `Input::Pressure`.
+//! The tool stays on after a stroke.
 
 use crate::editor::Editor;
 use crate::canvas::{Gesture, Mods};

@@ -1,0 +1,39 @@
+{
+ "name": "a sticky note, typed into",
+ "steps": [
+  {
+   "key": "n"
+  },
+  {
+   "down": [
+    100,
+    100
+   ]
+  },
+  {
+   "move": [
+    200.0,
+    200.0
+   ]
+  },
+  {
+   "move": [
+    300,
+    300
+   ]
+  },
+  {
+   "up": [
+    300,
+    300
+   ]
+  },
+  {
+   "type": "Remember this"
+  },
+  {
+   "key": "Escape",
+   "snap": true
+  }
+ ]
+}

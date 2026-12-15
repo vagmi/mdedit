@@ -1,0 +1,42 @@
+{
+ "name": "a long label grows its container",
+ "steps": [
+  {
+   "key": "r"
+  },
+  {
+   "down": [
+    100,
+    100
+   ]
+  },
+  {
+   "move": [
+    140.0,
+    120.0
+   ]
+  },
+  {
+   "move": [
+    180,
+    140
+   ]
+  },
+  {
+   "up": [
+    180,
+    140
+   ]
+  },
+  {
+   "key": "Enter"
+  },
+  {
+   "type": "A label too long for the box it is in"
+  },
+  {
+   "key": "Escape",
+   "snap": true
+  }
+ ]
+}

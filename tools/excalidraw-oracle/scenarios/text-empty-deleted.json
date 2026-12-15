@@ -1,0 +1,36 @@
+{
+ "name": "an emptied text is deleted",
+ "steps": [
+  {
+   "key": "t"
+  },
+  {
+   "click": [
+    100,
+    100
+   ]
+  },
+  {
+   "type": "x"
+  },
+  {
+   "key": "Escape"
+  },
+  {
+   "key": "Escape"
+  },
+  {
+   "dblclick": [
+    105,
+    110
+   ]
+  },
+  {
+   "type": ""
+  },
+  {
+   "key": "Escape",
+   "snap": true
+  }
+ ]
+}

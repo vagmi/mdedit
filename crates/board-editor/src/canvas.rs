@@ -24,6 +24,7 @@ use rustc_hash::FxHashMap;
 
 /// The gesture in progress, from pointer down to up (`PointerDownState`
 /// plus the tool's transients).
+#[allow(clippy::large_enum_variant)]
 pub enum Gesture {
     /// Dragging the canvas (`AppPan`): the pointer and scroll it started at,
     /// the button. The right button pans only once it has moved past

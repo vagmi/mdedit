@@ -1,0 +1,78 @@
+{
+ "name": "an arrow's label over a rectangle: a click on it selects the arrow",
+ "steps": [
+  {
+   "key": "r"
+  },
+  {
+   "down": [
+    200,
+    50
+   ]
+  },
+  {
+   "move": [
+    300.0,
+    150.0
+   ]
+  },
+  {
+   "move": [
+    400,
+    250
+   ]
+  },
+  {
+   "up": [
+    400,
+    250
+   ]
+  },
+  {
+   "key": "a"
+  },
+  {
+   "down": [
+    100,
+    150
+   ]
+  },
+  {
+   "move": [
+    300.0,
+    150.0
+   ]
+  },
+  {
+   "move": [
+    500,
+    150
+   ]
+  },
+  {
+   "up": [
+    500,
+    150
+   ]
+  },
+  {
+   "key": "Enter"
+  },
+  {
+   "type": "label"
+  },
+  {
+   "key": "Escape"
+  },
+  {
+   "key": "Escape"
+  },
+  {
+   "click": [
+    300,
+    150
+   ],
+   "snap": true
+  }
+ ]
+}

@@ -115,7 +115,7 @@ pub fn run(me: &mut Editor, a: BoardAction) {
         }
         BoardAction::SwitchShape(to, back) => {
             // the shape-switch popup's cache: the selection as it was when it opened
-            let cache = me.convert_cache.get_or_insert_with(|| board_model::actions::ConversionCache::default()).clone();
+            let cache = me.convert_cache.get_or_insert_with(board_model::actions::ConversionCache::default).clone();
             let t = get_conversion_type_from_elements(&me.selected_elements());
             let r = convert_element_types(&els, &app, t, to, back, &cache, &*m, &hooks);
             // the converted line gets a new editor (its points changed)

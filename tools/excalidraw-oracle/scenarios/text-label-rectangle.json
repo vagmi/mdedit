@@ -1,0 +1,75 @@
+{
+ "name": "Enter on a rectangle edits its label; the label follows a move",
+ "steps": [
+  {
+   "key": "r"
+  },
+  {
+   "down": [
+    100,
+    100
+   ]
+  },
+  {
+   "move": [
+    200.0,
+    150.0
+   ]
+  },
+  {
+   "move": [
+    300,
+    200
+   ]
+  },
+  {
+   "up": [
+    300,
+    200
+   ]
+  },
+  {
+   "key": "Enter"
+  },
+  {
+   "type": "Label"
+  },
+  {
+   "key": "Escape",
+   "snap": true
+  },
+  {
+   "down": [
+    110,
+    110
+   ]
+  },
+  {
+   "move": [
+    160.0,
+    210.0
+   ]
+  },
+  {
+   "move": [
+    210,
+    310
+   ]
+  },
+  {
+   "up": [
+    210,
+    310
+   ]
+  },
+  {
+   "snap": true
+  },
+  {
+   "undo": true
+  },
+  {
+   "undo": true
+  }
+ ]
+}

@@ -766,7 +766,7 @@ pub fn hover(me: &mut Editor, p: [f64; 2], mods: Mods) -> Cursor {
             let show = l.hover_point_index >= 0 || l.segment_mid_point_hovered_coords.is_some() || l.hovered_focus_point_binding.is_some();
             let changed = l.hover_point_index != le.hover_point_index || l.segment_mid_point_hovered_coords != le.segment_mid_point_hovered_coords || l.hovered_focus_point_binding != le.hovered_focus_point_binding;
             me.linear = Some(l);
-            if changed {  }
+            if changed { me.fx.redraw = true; }
             if show { return Cursor::PointingHand; }
             if bound_text_grabbable(me, &e, p) { return Cursor::OpenHand; }
         }

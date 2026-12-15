@@ -1,0 +1,42 @@
+{
+ "name": "Enter on an arrow edits its label",
+ "steps": [
+  {
+   "key": "a"
+  },
+  {
+   "down": [
+    100,
+    100
+   ]
+  },
+  {
+   "move": [
+    250.0,
+    100.0
+   ]
+  },
+  {
+   "move": [
+    400,
+    100
+   ]
+  },
+  {
+   "up": [
+    400,
+    100
+   ]
+  },
+  {
+   "key": "Enter"
+  },
+  {
+   "type": "flows"
+  },
+  {
+   "key": "Escape",
+   "snap": true
+  }
+ ]
+}

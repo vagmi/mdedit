@@ -13,6 +13,7 @@ import { restoreAppState, restoreElements } from "../data/restore";
 import { serializeAsJSON } from "../data/json";
 
 import { API } from "./helpers/api";
+import { getTextEditor, updateTextEditor } from "./queries/dom";
 import { Keyboard, Pointer } from "./helpers/ui";
 import { fireEvent, render, unmountComponent } from "./test-utils";
 
@@ -26,6 +27,8 @@ const files = fs.readdirSync(dir).filter((f) => f.endsWith(".json")).sort();
 type Step = {
   key?: string; down?: [number, number]; move?: [number, number]; up?: [number, number];
   click?: [number, number]; dblclick?: [number, number]; undo?: true; redo?: true;
+  /** the text editor's content becomes this (`updateTextEditor`) */
+  type?: string;
   mods?: ("alt" | "shift" | "mod")[]; snap?: true;
 };
 
@@ -60,8 +63,10 @@ const codeOf = (k: string) => /^[a-z]$/i.test(k) ? `Key${k.toUpperCase()}` : /^[
 const pressKey = (k: string, mods: Step["mods"]) => {
   const shiftKey = !!mods?.includes("shift");
   const init = { key: /^[a-z]$/i.test(k) && shiftKey ? k.toUpperCase() : k, code: codeOf(k), shiftKey, altKey: !!mods?.includes("alt"), ctrlKey: !!mods?.includes("mod") };
-  fireEvent.keyDown(document, init);
-  fireEvent.keyUp(document, init);
+  // while a text is edited its textarea has the keys, as in a browser
+  const target = document.querySelector<HTMLTextAreaElement>(".excalidraw-textEditorContainer > textarea") ?? document;
+  fireEvent.keyDown(target, init);
+  fireEvent.keyUp(target, init);
 };
 
 const withMods = (mods: Step["mods"], cb: () => void) => {
@@ -81,7 +86,10 @@ describe("oracle scenarios", () => {
       await render(<Excalidraw handleKeyboardGlobally={true} />);
       const mouse = new Pointer("mouse");
       const snaps: ReturnType<typeof snapshot>[] = [];
-      (scenario.steps as Step[]).forEach((s, i) => {
+      const steps = scenario.steps as Step[];
+      for (let i = 0; i < steps.length; i++) {
+        const s = steps[i];
+        if (s.type !== undefined) updateTextEditor(await getTextEditor(), s.type);
         withMods(s.mods, () => {
           if (s.key) pressKey(s.key, s.mods);
           if (s.down) mouse.downAt(...s.down);
@@ -93,7 +101,7 @@ describe("oracle scenarios", () => {
           if (s.redo) Keyboard.redo();
         });
         if (s.snap) snaps.push(snapshot(i));
-      });
+      }
       snaps.push(snapshot("end"));
       fs.mkdirSync(out, { recursive: true });
       fs.writeFileSync(path.join(out, file), JSON.stringify({ name: scenario.name, source: "@excalidraw/excalidraw@0d9da45 (upstream test helpers)", snapshots: snaps }, null, 1) + "\n");
