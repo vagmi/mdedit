@@ -11,6 +11,8 @@
 
 pub mod assets;
 mod chrome;
+mod colors;
+mod panel;
 mod paint;
 mod text_field;
 
@@ -163,7 +165,6 @@ impl BoardView {
         let Some(b) = button(ev.button) else { return };
         let at = self.local(ev.position);
         let m = mods(&ev.modifiers);
-        self.chrome.close_popups();
         if b == Button::Left && !m.alt && self.field.press(&mut self.editor, &self.fonts, at, ev.click_count) {
             self.pressed = None;
             cx.notify();
@@ -218,6 +219,12 @@ impl BoardView {
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &ev.keystroke;
         let m = mods(&k.modifiers);
+        // a field of the chrome's (the color picker's hex) has the keys
+        if !self.focus.is_focused(window) {
+            if k.key == "escape" { panel::set_pop(self, None, window, cx); window.focus(&self.focus, cx); cx.stop_propagation(); }
+            return;
+        }
+        if k.key == "escape" && self.chrome.panel.pop.is_some() { panel::set_pop(self, None, window, cx); cx.stop_propagation(); return; }
         if self.editor.text.is_some() {
             match self.field.key(&mut self.editor, &self.fonts, &k.key, m, cx) {
                 text_field::Key::Edited => { self.send_text(window, cx); cx.stop_propagation(); return; }
@@ -232,6 +239,7 @@ impl BoardView {
     }
 
     fn key_up(&mut self, ev: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus.is_focused(window) { return; }
         let k = &ev.keystroke;
         self.send(Input::KeyUp { key: k.key.clone(), mods: mods(&k.modifiers) }, window, cx);
     }
