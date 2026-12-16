@@ -46,7 +46,9 @@ fn panel() -> Div {
 }
 
 pub fn render(me: &mut BoardView, window: &mut Window, cx: &mut Context<BoardView>) -> Vec<AnyElement> {
-    let mut out = vec![toolbar(me, cx).into_any_element(), bottom(me, cx).into_any_element()];
+    // view mode has no tool bar (`LayerUI`: `!viewModeEnabled`)
+    let mut out = vec![bottom(me, cx).into_any_element()];
+    if !me.editor.app.view_mode_enabled { out.push(toolbar(me, cx).into_any_element()); }
     out.extend(super::panel::render(me, window, cx));
     out
 }

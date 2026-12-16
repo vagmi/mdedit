@@ -6,6 +6,7 @@
 
 pub mod action;
 pub mod canvas;
+pub mod context_menu;
 pub mod editor;
 pub mod fonts;
 pub mod geom;

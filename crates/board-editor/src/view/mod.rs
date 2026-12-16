@@ -12,6 +12,7 @@
 pub mod assets;
 mod chrome;
 mod colors;
+mod menu;
 mod panel;
 mod paint;
 mod text_field;
@@ -95,6 +96,9 @@ impl BoardView {
 
     /// The file changed on disk: its scene comes in (not an undo step).
     pub fn reload(&mut self, file: &BoardFile, window: &mut Window, cx: &mut Context<Self>) {
+        // an outside edit needn't bump versions (a hand edit, a merge): the
+        // cached contours, keyed by version, would show the old shapes
+        self.picture.clear();
         let fx = self.editor.reload(file);
         self.apply(fx, window, cx);
     }
@@ -376,6 +380,7 @@ impl Render for BoardView {
             .on_modifiers_changed(cx.listener(|this, ev: &ModifiersChangedEvent, window, cx| this.send(Input::Modifiers(mods(&ev.modifiers)), window, cx)))
             .child(canvas_el)
             .children(chrome::render(self, window, cx))
+            .children(menu::render(self, cx))
             .children(toast.map(|t| {
                 div().absolute().bottom(px(64.)).left_0().right_0().flex().justify_center().child(
                     div().px_3().py_2().rounded_md().bg(gpui_kit::black().opacity(0.8)).text_color(gpui_kit::white()).text_sm().child(t))

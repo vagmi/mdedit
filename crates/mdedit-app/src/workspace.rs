@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tree::{TreeEntry, TreeEvent, TreeItem, TreeState, tree};
@@ -1064,14 +1064,33 @@ impl Workspace {
                             })),
                     )
                     .child(
-                        Button::new("new-note")
+                        // a note or a board, in the folder `target_folder` picks
+                        Button::new("new-file")
                             .ghost()
                             .xsmall()
                             .icon(IconName::Plus)
-                            .tooltip("New note (⌘N)")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.on_new_note(&NewNote, window, cx)
-                            })),
+                            .tooltip("New note or board")
+                            .dropdown_menu({
+                                let this = cx.entity().downgrade();
+                                move |menu: PopupMenu, _, _| {
+                                    let new = |f: fn(&mut Workspace, &mut Window, &mut Context<Workspace>)| {
+                                        let this = this.clone();
+                                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                                            this.update(cx, |ws, cx| f(ws, window, cx)).ok();
+                                        }
+                                    };
+                                    menu.item(
+                                        PopupMenuItem::new("New note")
+                                            .icon(IconName::Plus)
+                                            .on_click(new(|ws, window, cx| ws.on_new_note(&NewNote, window, cx))),
+                                    )
+                                    .item(
+                                        PopupMenuItem::new("New board")
+                                            .icon(IconName::Plus)
+                                            .on_click(new(|ws, window, cx| ws.on_new_board(&NewBoard, window, cx))),
+                                    )
+                                }
+                            }),
                     )
                     .child(
                         Button::new("new-folder")

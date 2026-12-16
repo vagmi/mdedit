@@ -21,6 +21,8 @@ use crate::{FIT_OFFSETS, Hooks};
 use crate::editor::ClipboardData;
 
 pub fn run(me: &mut Editor, a: BoardAction) {
+    // an action (picked from it or not) shuts the context menu
+    if me.menu.take().is_some() { me.fx.redraw = true; }
     // view mode runs only its own (`ActionManager`: `viewMode: true`)
     if me.app.view_mode_enabled && !a.in_view_mode() { return; }
     // the preferences kept in the app's (`prefs.rs`)
