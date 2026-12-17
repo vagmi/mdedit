@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The hardened runtime's exceptions for mdedit.app (Developer ID, not
+     sandboxed: a vault can be any folder, and the sandbox would need a
+     security-scoped bookmark for each).
+
+     Plugins are wasm components run by wasmtime (mdedit-plugin-host), which
+     compiles them to machine code at load time and maps that memory
+     executable. Under the hardened runtime that needs these two, or loading a
+     plugin aborts. Nothing else is needed: no unsigned libraries are loaded,
+     and outgoing network (sync, fonts) needs no entitlement outside the
+     sandbox. -->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+</dict>
+</plist>

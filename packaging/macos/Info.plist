@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- mdedit.app's Info.plist. bundle.sh fills in @VERSION@ and @BUILD@. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>mdedit</string>
+  <key>CFBundleDisplayName</key>
+  <string>mdedit</string>
+  <key>CFBundleIdentifier</key>
+  <string>ca.vagmi.mdedit</string>
+  <key>CFBundleExecutable</key>
+  <string>mdedit</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>@VERSION@</string>
+  <key>CFBundleVersion</key>
+  <string>@BUILD@</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.productivity</string>
+  <!-- Keep in step with MACOSX_DEPLOYMENT_TARGET in bundle.sh. -->
+  <key>LSMinimumSystemVersion</key>
+  <string>12.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key>
+  <true/>
+  <key>NSHumanReadableCopyright</key>
+  <string>MIT OR Apache-2.0</string>
+</dict>
+</plist>

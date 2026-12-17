@@ -29,7 +29,7 @@ use crate::palette::Palette;
 use crate::quick_open::{Choice, QuickOpen};
 use crate::search_panel::{SearchEvent, SearchPanel};
 use crate::{
-    CloseTab, CloseVault, CommandPalette, CycleView, NewBoard, NewFolder, NewNote, NextTab,
+    CloseOtherTabs, CloseTab, CloseTabsToLeft, CloseTabsToRight, CloseVault, CommandPalette, CycleView, NewBoard, NewFolder, NewNote, NextTab,
     OpenFolder, PreviousTab, QuickOpenFile, Quit, Save, SearchVault, ShowEditor, ShowFiles,
     ShowLinks, ShowPreview, ShowSplit, ShowTags,
 };
@@ -521,6 +521,44 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Closes the tabs `which` picks, relative to the tab at `ix` (which
+    /// becomes the active one). Each is saved first; one that won't save
+    /// stays open, with a notification.
+    fn close_tabs_around(&mut self, ix: usize, which: TabsToClose, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(anchor) = self.docs.get(ix).cloned() else {
+            return;
+        };
+        let mut failed = Vec::new();
+        let closing: Vec<Entity<Doc>> = self
+            .docs
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| which.closes(*i, ix))
+            .map(|(_, d)| d.clone())
+            .collect();
+        let mut closed = HashSet::new();
+        for doc in closing {
+            match doc.update(cx, |doc, cx| doc.save_if_dirty(cx)) {
+                Ok(()) => {
+                    closed.insert(doc.entity_id());
+                }
+                Err(err) => failed.push(format!("{}: {err:#}", doc.read(cx).title())),
+            }
+        }
+        if closed.is_empty() && failed.is_empty() {
+            return;
+        }
+        self.docs.retain(|d| !closed.contains(&d.entity_id()));
+        for id in &closed {
+            self.doc_subscriptions.remove(id);
+        }
+        if !failed.is_empty() {
+            window.push_notification(Notification::error(format!("Not closed: {}", failed.join("; "))), cx);
+        }
+        let at = self.docs.iter().position(|d| d.entity_id() == anchor.entity_id()).unwrap_or(0);
+        self.activate(at, window, cx);
+    }
+
     /// Drops the tabs of notes at or under `path` without saving.
     fn discard_docs_within(&mut self, path: &str, cx: &mut Context<Self>) {
         let active = self.active_path(cx);
@@ -844,6 +882,9 @@ impl Workspace {
             ("New folder".into(), Box::new(NewFolder)),
             ("Save".into(), Box::new(Save)),
             ("Close tab".into(), Box::new(CloseTab)),
+            ("Close other tabs".into(), Box::new(CloseOtherTabs)),
+            ("Close tabs to the right".into(), Box::new(CloseTabsToRight)),
+            ("Close tabs to the left".into(), Box::new(CloseTabsToLeft)),
             ("Next tab".into(), Box::new(NextTab)),
             ("Previous tab".into(), Box::new(PreviousTab)),
             ("Layout: editor only".into(), Box::new(ShowEditor)),
@@ -853,7 +894,10 @@ impl Workspace {
             ("Sidebar: files".into(), Box::new(ShowFiles)),
             ("Sidebar: links and backlinks".into(), Box::new(ShowLinks)),
             ("Sidebar: tags".into(), Box::new(ShowTags)),
+            ("Switch vault…".into(), Box::new(crate::SwitchVault)),
             ("Open another vault…".into(), Box::new(OpenFolder)),
+            ("Open folder in new window…".into(), Box::new(crate::OpenFolderInNewWindow)),
+            ("New window".into(), Box::new(crate::NewWindow)),
             ("Close vault".into(), Box::new(CloseVault)),
             ("Quit mdedit".into(), Box::new(Quit)),
         ];
@@ -921,6 +965,24 @@ impl Workspace {
     fn on_close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(ix) = self.active {
             self.close_tab_at(ix, window, cx);
+        }
+    }
+
+    fn on_close_other_tabs(&mut self, _: &CloseOtherTabs, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ix) = self.active {
+            self.close_tabs_around(ix, TabsToClose::Others, window, cx);
+        }
+    }
+
+    fn on_close_tabs_to_right(&mut self, _: &CloseTabsToRight, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ix) = self.active {
+            self.close_tabs_around(ix, TabsToClose::Right, window, cx);
+        }
+    }
+
+    fn on_close_tabs_to_left(&mut self, _: &CloseTabsToLeft, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ix) = self.active {
+            self.close_tabs_around(ix, TabsToClose::Left, window, cx);
         }
     }
 
@@ -1062,6 +1124,41 @@ impl Workspace {
                             .on_drop(cx.listener(|this, d: &DraggedPath, window, cx| {
                                 this.move_into(&d.path, "", window, cx)
                             })),
+                    )
+                    .child(
+                        // the vault menu: switch to a recent vault, open another, a new window
+                        Button::new("switch-vault")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::ChevronDown)
+                            .tooltip("Switch vault (⌥⌘O)")
+                            .dropdown_menu({
+                                let this = cx.entity().downgrade();
+                                let current = self.vault.root().to_path_buf();
+                                move |mut menu: PopupMenu, _, _| {
+                                    let run = |action: Box<dyn Action>| {
+                                        let this = this.clone();
+                                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                                            // dispatched from the workspace, so the window's app view gets it
+                                            this.update(cx, |ws, cx| ws.focus_current(window, cx)).ok();
+                                            window.dispatch_action(action.boxed_clone(), cx);
+                                        }
+                                    };
+                                    let others: Vec<_> = crate::app::recent_vaults().into_iter().filter(|p| *p != current).collect();
+                                    for path in others {
+                                        let label = crate::app::vault_name(&path);
+                                        menu = menu.item(
+                                            PopupMenuItem::new(label)
+                                                .icon(IconName::Folder)
+                                                .on_click(run(Box::new(crate::app::OpenVault { path, new_window: false }))),
+                                        );
+                                    }
+                                    menu.separator()
+                                        .item(PopupMenuItem::new("Open Folder…").on_click(run(Box::new(OpenFolder))))
+                                        .item(PopupMenuItem::new("Open Folder in New Window…").on_click(run(Box::new(crate::OpenFolderInNewWindow))))
+                                        .item(PopupMenuItem::new("New Window").on_click(run(Box::new(crate::NewWindow))))
+                                }
+                            }),
                     )
                     .child(
                         // a note or a board, in the folder `target_folder` picks
@@ -1364,6 +1461,26 @@ impl Workspace {
                 |bar| bar.suffix(self.render_view_switch(cx)),
             )
             .on_click(cx.listener(|this, ix: &usize, window, cx| this.activate(*ix, window, cx)))
+            .context_menu({
+                let this = cx.entity().downgrade();
+                let count = self.docs.len();
+                move |ix, menu: PopupMenu, _, _| {
+                    let close = |which: Option<TabsToClose>| {
+                        let this = this.clone();
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            this.update(cx, |ws, cx| match which {
+                                Some(w) => ws.close_tabs_around(ix, w, window, cx),
+                                None => ws.close_tab_at(ix, window, cx),
+                            })
+                            .ok();
+                        }
+                    };
+                    menu.item(PopupMenuItem::new("Close").on_click(close(None)))
+                        .item(PopupMenuItem::new("Close Others").disabled(count < 2).on_click(close(Some(TabsToClose::Others))))
+                        .item(PopupMenuItem::new("Close Tabs to the Right").disabled(ix + 1 >= count).on_click(close(Some(TabsToClose::Right))))
+                        .item(PopupMenuItem::new("Close Tabs to the Left").disabled(ix == 0).on_click(close(Some(TabsToClose::Left))))
+                }
+            })
     }
 
     /// Editor / split / preview toggles for the active tab.
@@ -1453,6 +1570,9 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::on_new_board))
             .on_action(cx.listener(Self::on_new_folder))
             .on_action(cx.listener(Self::on_close_tab))
+            .on_action(cx.listener(Self::on_close_other_tabs))
+            .on_action(cx.listener(Self::on_close_tabs_to_right))
+            .on_action(cx.listener(Self::on_close_tabs_to_left))
             .on_action(cx.listener(Self::on_next_tab))
             .on_action(cx.listener(Self::on_previous_tab))
             .on_action(cx.listener(Self::on_show_editor))
@@ -1513,5 +1633,36 @@ impl Render for DragLabel {
             .text_sm()
             .shadow_md()
             .child(self.0.clone())
+    }
+}
+
+/// Which tabs a bulk close takes, around the tab it was asked from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TabsToClose {
+    Others,
+    Right,
+    Left,
+}
+
+impl TabsToClose {
+    fn closes(self, tab: usize, from: usize) -> bool {
+        match self {
+            TabsToClose::Others => tab != from,
+            TabsToClose::Right => tab > from,
+            TabsToClose::Left => tab < from,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tabs_to_close_tests {
+    use super::TabsToClose;
+
+    #[test]
+    fn picks_around_the_tab() {
+        let picked = |w: TabsToClose| (0..5).filter(|&t| w.closes(t, 2)).collect::<Vec<_>>();
+        assert_eq!(picked(TabsToClose::Others), [0, 1, 3, 4]);
+        assert_eq!(picked(TabsToClose::Right), [3, 4]);
+        assert_eq!(picked(TabsToClose::Left), [0, 1]);
     }
 }

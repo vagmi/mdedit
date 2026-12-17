@@ -11,7 +11,7 @@ mod search_panel;
 mod welcome;
 mod workspace;
 
-use gpui_kit::component::{TitleBar, input};
+use gpui_kit::component::input;
 use gpui_kit::*;
 
 actions!(
@@ -20,11 +20,17 @@ actions!(
         Quit,
         OpenFolder,
         CloseVault,
+        SwitchVault,
+        NewWindow,
+        OpenFolderInNewWindow,
         Save,
         NewNote,
         NewBoard,
         NewFolder,
         CloseTab,
+        CloseOtherTabs,
+        CloseTabsToRight,
+        CloseTabsToLeft,
         NextTab,
         PreviousTab,
         ShowEditor,
@@ -52,11 +58,15 @@ fn main() {
             cx.bind_keys([
                 KeyBinding::new("cmd-q", Quit, None),
                 KeyBinding::new("cmd-shift-o", OpenFolder, None),
+                KeyBinding::new("cmd-alt-o", SwitchVault, None),
+                KeyBinding::new("cmd-alt-n", NewWindow, None),
                 KeyBinding::new("cmd-shift-w", CloseVault, None),
                 KeyBinding::new("cmd-s", Save, None),
                 KeyBinding::new("cmd-n", NewNote, None),
                 KeyBinding::new("cmd-shift-n", NewFolder, None),
                 KeyBinding::new("cmd-w", CloseTab, None),
+                // as VS Code and Safari: ⌥⌘T closes the other tabs
+                KeyBinding::new("cmd-alt-t", CloseOtherTabs, None),
                 // gpui reports shift with punctuation as the shifted character
                 // (⌘⇧] arrives as `cmd-}` on a US layout): bind both spellings
                 KeyBinding::new("cmd-shift-]", NextTab, None),
@@ -81,8 +91,14 @@ fn main() {
                     MenuItem::action("New Folder", NewFolder),
                     MenuItem::action("Save", Save),
                     MenuItem::separator(),
+                    MenuItem::action("New Window", NewWindow),
+                    MenuItem::action("Switch Vault…", SwitchVault),
                     MenuItem::action("Open Folder…", OpenFolder),
+                    MenuItem::action("Open Folder in New Window…", OpenFolderInNewWindow),
                     MenuItem::action("Close Tab", CloseTab),
+                    MenuItem::action("Close Other Tabs", CloseOtherTabs),
+                    MenuItem::action("Close Tabs to the Right", CloseTabsToRight),
+                    MenuItem::action("Close Tabs to the Left", CloseTabsToLeft),
                     MenuItem::action("Close Vault", CloseVault),
                 ]),
                 // the editor's own actions: a note's text field takes them
@@ -118,31 +134,14 @@ fn main() {
                 ]),
             ]);
             cx.on_window_closed(|cx, _| {
+                app::forget_closed_windows(cx);
                 if cx.windows().is_empty() {
                     cx.quit();
                 }
             })
             .detach();
 
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(1200.), px(800.)),
-                    cx,
-                ))),
-                window_min_size: Some(size(px(640.), px(420.))),
-                ..TitleBar::window_options()
-            };
-            gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| {
-                    let mut app = app::MdeditApp::new(window, cx);
-                    if let Some(path) = &initial_vault {
-                        app.open_vault(path, window, cx);
-                    }
-                    app
-                })
-            })
-            .detach_and_log_err(cx);
+            app::open_window(initial_vault, cx);
             cx.activate(true);
         });
 }

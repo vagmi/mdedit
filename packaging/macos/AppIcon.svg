@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- mdedit's app icon: a page with a Markdown "M↓" over a sketched board line.
+       The 824 px squircle sits in Apple's 1024 px icon grid. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4c6ef5"/>
+      <stop offset="1" stop-color="#364fc7"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)" filter="url(#shadow)"/>
+  <rect x="262" y="210" width="500" height="604" rx="44" fill="#ffffff"/>
+  <path d="M262 290 h500" stroke="#dbe4ff" stroke-width="10"/>
+  <!-- M -->
+  <path d="M330 600 V400 L410 500 L490 400 V600" fill="none" stroke="#1e1e1e" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- ↓ -->
+  <path d="M620 400 V585 M560 530 L620 594 L680 530" fill="none" stroke="#1e1e1e" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- a hand-drawn underline, as a board would draw it -->
+  <path d="M320 700 C400 680 470 720 545 698 S660 690 705 702" fill="none" stroke="#e03131" stroke-width="22" stroke-linecap="round"/>
+</svg>
