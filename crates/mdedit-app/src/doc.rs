@@ -2,6 +2,7 @@
 //! board (`board_editor::view::BoardView`), with the save state and the
 //! reaction to changes on disk they share.
 
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,7 +25,11 @@ use mdedit_core::{DiskCheck, NameIndex, Vault, paths};
 use mdedit_markdown::{
     ImageRef, LinkTarget, classify_image, classify_link, frontmatter_range, rewrite_wikilinks,
 };
+use std::cell::RefCell;
 use std::rc::Rc;
+
+use crate::vim::{NoteVim, Snapshot};
+use crate::vim_note::{ModeLine, VimSetting};
 
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(1000);
 const PREVIEW_DELAY: Duration = Duration::from_millis(120);
@@ -50,6 +55,8 @@ impl ViewMode {
 pub enum DocEvent {
     /// A link in the preview was clicked.
     OpenLink(LinkTarget),
+    /// Vim's `:q`: close this tab.
+    Close,
 }
 
 /// A change on disk that conflicts with unsaved edits.
@@ -120,7 +127,25 @@ struct Note {
     /// Dims the YAML frontmatter in the editor (text colour and background).
     frontmatter_text: TextDecorationCollection,
     frontmatter_fill: RangeDecorationCollection,
+    /// Vim mode: the engine, the strip under the editor, and the marks of
+    /// the last search's matches.
+    vim: Rc<RefCell<NoteVim>>,
+    /// The [`VimSetting::generation`] `vim` last ran under.
+    vim_generation: u64,
+    mode_line: Entity<ModeLine>,
+    search_marks: RangeDecorationCollection,
+    /// The block cursor: a fill in the caret's colour over the character
+    /// under the cursor (the thin caret blinks unseen inside it), and that
+    /// character in the background's colour.
+    cursor_fill: RangeDecorationCollection,
+    cursor_text: TextDecorationCollection,
+    /// The block as last drawn, and whether the editor had the focus.
+    cursor_shown: Option<(Range<usize>, bool)>,
     _subscription: Subscription,
+    /// Keys reach Vim before the editor sees them.
+    _vim_keys: Subscription,
+    /// The block follows the caret, the focus and the setting.
+    _vim_cursor: [Subscription; 2],
 }
 
 impl EventEmitter<DocEvent> for Doc {}
@@ -147,19 +172,41 @@ impl Doc {
                 .default_value(text)
         });
         let subscription =
-            cx.subscribe_in(&editor, window, |this, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    this.dirty = true;
-                    this.schedule_autosave(cx);
-                    this.schedule_preview(cx);
-                    cx.notify();
+            cx.subscribe_in(&editor, window, |this, _, event: &InputEvent, window, cx| {
+                match event {
+                    InputEvent::Change => {
+                        this.dirty = true;
+                        this.schedule_autosave(cx);
+                        this.schedule_preview(cx);
+                        cx.notify();
+                    }
+                    InputEvent::Focus | InputEvent::Blur => this.refresh_vim_cursor(window, cx),
+                    InputEvent::PressEnter { .. } => {}
                 }
             });
-        let (frontmatter_text, frontmatter_fill) = editor.update(cx, |editor, cx| {
-            (
-                editor.create_decorations_collection(Vec::new(), cx),
-                editor.create_range_decorations_collection(Vec::new(), cx),
-            )
+        let (frontmatter_text, frontmatter_fill, search_marks, cursor_fill, cursor_text) =
+            editor.update(cx, |editor, cx| {
+                (
+                    editor.create_decorations_collection(Vec::new(), cx),
+                    editor.create_range_decorations_collection(Vec::new(), cx),
+                    editor.create_range_decorations_collection(Vec::new(), cx),
+                    editor.create_range_decorations_collection(Vec::new(), cx),
+                    editor.create_decorations_collection(Vec::new(), cx),
+                )
+            });
+        let vim_cursor = [
+            cx.observe_in(&editor, window, |this, _, window, cx| {
+                this.refresh_vim_cursor(window, cx)
+            }),
+            cx.observe_global_in::<VimSetting>(window, |this, window, cx| {
+                this.refresh_vim_cursor(window, cx)
+            }),
+        ];
+        let vim = Rc::new(RefCell::new(NoteVim::new()));
+        let mode_line = cx.new(|cx| ModeLine::new(editor.clone(), vim.clone(), cx));
+        let doc = cx.entity().downgrade();
+        let vim_keys = cx.intercept_keystrokes(move |event, window, cx| {
+            doc.update(cx, |doc, cx| doc.on_vim_key(event, window, cx)).ok();
         });
         let note = Note {
             editor,
@@ -169,7 +216,16 @@ impl Doc {
             preview_focus: cx.focus_handle(),
             frontmatter_text,
             frontmatter_fill,
+            vim,
+            vim_generation: 0,
+            mode_line,
+            search_marks,
+            cursor_fill,
+            cursor_text,
+            cursor_shown: None,
             _subscription: subscription,
+            _vim_keys: vim_keys,
+            _vim_cursor: vim_cursor,
         };
         let mut this = Self {
             vault,
@@ -184,6 +240,7 @@ impl Doc {
             pictures,
         };
         this.refresh_frontmatter(cx);
+        this.refresh_vim_cursor(window, cx);
         this
     }
 
@@ -562,6 +619,167 @@ impl Doc {
 }
 
 impl Doc {
+    /// A key, before the editor sees it: with Vim mode on and this note's
+    /// editor focused, it goes to the engine, and the editor shows what
+    /// came of it. Keys the engine doesn't take (⌘ shortcuts) go on.
+    fn on_vim_key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(setting) = cx.try_global::<VimSetting>().copied() else {
+            return;
+        };
+        if !setting.enabled {
+            return;
+        }
+        let path = self.path.clone();
+        let Body::Note(n) = &mut self.body else {
+            return;
+        };
+        let editor = n.editor.clone();
+        // an IME composition keeps its keys
+        if !editor.focus_handle(cx).is_focused(window) || editor.read(cx).is_composing() {
+            return;
+        }
+        let ks = &event.keystroke;
+        let m = ks.modifiers;
+        let Some(key) = crate::vim::key_from(
+            &ks.key,
+            ks.key_char.as_deref(),
+            m.control,
+            m.alt,
+            m.shift,
+            m.platform || m.function,
+        ) else {
+            return;
+        };
+        if n.vim_generation != setting.generation {
+            n.vim.borrow_mut().reset();
+            n.vim_generation = setting.generation;
+        }
+
+        let (snap, shown) = {
+            let e = editor.read(cx);
+            let shown = (e.selected_range(), e.is_selection_reversed());
+            let snap = Snapshot {
+                text: e.value().to_string(),
+                selection: shown.0.clone(),
+                reversed: shown.1,
+                viewport: crate::vim_note::viewport(e),
+                name: &path,
+            };
+            (snap, shown)
+        };
+        let out = {
+            let app: &App = cx;
+            let clipboard = || app.read_from_clipboard().and_then(|item| item.text());
+            n.vim.borrow_mut().feed(key, snap, &clipboard)
+        };
+        if out.consumed {
+            cx.stop_propagation();
+        }
+
+        if out.edit.is_some() || out.selections != [shown] || out.fx.scroll_lines != 0 {
+            editor.update(cx, |e, cx| {
+                if let Some((range, text)) = out.edit {
+                    e.set_selected_range(range, cx);
+                    e.replace(text, window, cx);
+                }
+                e.set_selections(out.selections, cx);
+                if out.fx.scroll_lines != 0
+                    && let Some(line) = e.line_height()
+                {
+                    let lines = f64::from(out.fx.scroll_lines);
+                    e.scroll_by_y_f64(-lines * f64::from(f32::from(line)), cx);
+                }
+            });
+            n.vim.borrow_mut().editor_shows(editor.read(cx).selected_range());
+        }
+        if let Some(text) = out.fx.clipboard {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+        if let Some((matches, current)) = out.fx.highlights {
+            let theme = cx.theme();
+            let (all, now) = (theme.warning.opacity(0.25), theme.warning.opacity(0.55));
+            let marks = matches
+                .into_iter()
+                .map(|range| {
+                    let color = if Some(&range) == current.as_ref() { now } else { all };
+                    RangeDecoration::new(range)
+                        .with_style(RangeDecorationStyle::Fill)
+                        .with_color(color)
+                })
+                .collect();
+            n.search_marks.set(marks, cx);
+        }
+        n.mode_line.update(cx, |_, cx| cx.notify());
+        if out.fx.save {
+            // errors show in the banner
+            let _ = self.save(cx);
+        }
+        if out.fx.close {
+            cx.emit(DocEvent::Close);
+        }
+    }
+
+    /// Draws the block cursor where Vim's cursor is (Normal, Visual and
+    /// the command line; Insert keeps the thin caret), solid while the
+    /// editor has the focus and hollow when it hasn't.
+    fn refresh_vim_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Body::Note(n) = &mut self.body else {
+            return;
+        };
+        let wanted = if crate::vim_note::enabled(cx) {
+            let editor = n.editor.read(cx);
+            let text = editor.text();
+            let char_at = |at: usize| {
+                (at < text.len() && text.is_char_boundary(at)).then(|| text.char(at))
+            };
+            let focused = editor.focus_handle(cx).is_focused(window);
+            n.vim
+                .borrow()
+                .block_cursor(&char_at, editor.cursor())
+                .map(|range| (range, focused))
+        } else {
+            None
+        };
+        // setting the marks notifies the editor, which calls this again
+        if wanted == n.cursor_shown {
+            return;
+        }
+        n.cursor_shown = wanted.clone();
+        let theme = cx.theme();
+        match wanted {
+            Some((range, true)) => {
+                let background = theme
+                    .highlight_theme
+                    .style
+                    .editor_background
+                    .unwrap_or_else(|| theme.input_background());
+                let fill = RangeDecoration::new(range.clone())
+                    .with_style(RangeDecorationStyle::Fill)
+                    .with_color(theme.caret);
+                let text = TextDecoration::new(
+                    range,
+                    HighlightStyle {
+                        color: Some(background),
+                        ..Default::default()
+                    },
+                );
+                n.cursor_fill.set(vec![fill], cx);
+                n.cursor_text.set(vec![text], cx);
+            }
+            Some((range, false)) => {
+                let frame = RangeDecoration::new(range)
+                    .with_style(RangeDecorationStyle::Frame)
+                    .with_color(theme.muted_foreground);
+                n.cursor_fill.set(vec![frame], cx);
+                n.cursor_text.clear(cx);
+            }
+            None => {
+                n.cursor_fill.clear(cx);
+                n.cursor_text.clear(cx);
+            }
+        }
+    }
+
     fn render_editor(n: &Note, cx: &mut Context<Self>) -> impl IntoElement {
         // a pasted picture (or picture file) becomes a file next to the note
         let doc = cx.entity().downgrade();
@@ -576,7 +794,12 @@ impl Doc {
                     doc.update(cx, |doc, cx| doc.paste_attachments(pasted, window, cx))
                         .unwrap_or(false)
                 });
-        div().size_full().px_4().py_2().child(editor)
+        v_flex()
+            .size_full()
+            .child(div().flex_1().min_h_0().px_4().py_2().child(editor))
+            .when(crate::vim_note::enabled(cx), |this| {
+                this.child(n.mode_line.clone())
+            })
     }
 
     /// Saves pasted pictures next to the note and inserts their embeds.

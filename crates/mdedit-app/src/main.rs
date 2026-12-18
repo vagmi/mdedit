@@ -9,6 +9,8 @@ mod palette;
 mod properties;
 mod quick_open;
 mod search_panel;
+mod vim;
+mod vim_note;
 mod welcome;
 mod workspace;
 
@@ -47,6 +49,7 @@ actions!(
         ShowLinks,
         ShowTags,
         ToggleSidebar,
+        ToggleVimMode,
     ]
 );
 
@@ -72,6 +75,7 @@ fn main() {
     application
         .run(move |cx| {
             gpui_kit::init(cx);
+            vim_note::init(cx);
 
             cx.bind_keys([
                 KeyBinding::new("cmd-q", Quit, None),
@@ -102,62 +106,11 @@ fn main() {
                 KeyBinding::new("cmd-b", ToggleSidebar, None),
             ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
-            cx.set_menus(vec![
-                Menu::new("mdedit").items([
-                    MenuItem::action("Install Command Line Tool…", InstallCommand),
-                    MenuItem::action("Uninstall Command Line Tool", UninstallCommand),
-                    MenuItem::separator(),
-                    MenuItem::action("Quit mdedit", Quit),
-                ]),
-                Menu::new("File").items([
-                    MenuItem::action("New Note", NewNote),
-                    MenuItem::action("New Board", NewBoard),
-                    MenuItem::action("New Folder", NewFolder),
-                    MenuItem::action("Save", Save),
-                    MenuItem::separator(),
-                    MenuItem::action("New Window", NewWindow),
-                    MenuItem::action("Switch Vault…", SwitchVault),
-                    MenuItem::action("Open Folder…", OpenFolder),
-                    MenuItem::action("Open Folder in New Window…", OpenFolderInNewWindow),
-                    MenuItem::action("Close Tab", CloseTab),
-                    MenuItem::action("Close Other Tabs", CloseOtherTabs),
-                    MenuItem::action("Close Tabs to the Right", CloseTabsToRight),
-                    MenuItem::action("Close Tabs to the Left", CloseTabsToLeft),
-                    MenuItem::action("Close Vault", CloseVault),
-                ]),
-                // the editor's own actions: a note's text field takes them
-                Menu::new("Edit").items([
-                    MenuItem::action("Undo", input::Undo),
-                    MenuItem::action("Redo", input::Redo),
-                    MenuItem::separator(),
-                    MenuItem::action("Cut", input::Cut),
-                    MenuItem::action("Copy", input::Copy),
-                    MenuItem::action("Paste", input::Paste),
-                    MenuItem::separator(),
-                    MenuItem::action("Select All", input::SelectAll),
-                ]),
-                Menu::new("Go").items([
-                    MenuItem::action("Open File…", QuickOpenFile),
-                    MenuItem::action("Command Palette…", CommandPalette),
-                    MenuItem::action("Search in Vault", SearchVault),
-                    MenuItem::separator(),
-                    MenuItem::action("Next Tab", NextTab),
-                    MenuItem::action("Previous Tab", PreviousTab),
-                ]),
-                Menu::new("View").items([
-                    MenuItem::action("Files", ShowFiles),
-                    MenuItem::action("Search", SearchVault),
-                    MenuItem::action("Links and Backlinks", ShowLinks),
-                    MenuItem::action("Tags", ShowTags),
-                    MenuItem::action("Toggle Sidebar", ToggleSidebar),
-                    MenuItem::separator(),
-                    MenuItem::action("Editor Only", ShowEditor),
-                    MenuItem::action("Editor and Preview", ShowSplit),
-                    MenuItem::action("Preview Only", ShowPreview),
-                    MenuItem::separator(),
-                    MenuItem::action("Cycle Layout", CycleView),
-                ]),
-            ]);
+            cx.on_action(|_: &ToggleVimMode, cx| {
+                vim_note::toggle(cx);
+                set_menus(cx);
+            });
+            set_menus(cx);
             cx.on_window_closed(|cx, _| {
                 app::forget_closed_windows(cx);
                 if cx.windows().is_empty() {
@@ -180,4 +133,67 @@ fn main() {
             .detach();
             cx.activate(true);
         });
+}
+
+/// The menu bar; rebuilt when a checked item (Vim Mode) changes.
+fn set_menus(cx: &mut App) {
+    let menus = vec![
+        Menu::new("mdedit").items([
+            MenuItem::action("Install Command Line Tool…", InstallCommand),
+            MenuItem::action("Uninstall Command Line Tool", UninstallCommand),
+            MenuItem::separator(),
+            MenuItem::action("Quit mdedit", Quit),
+        ]),
+        Menu::new("File").items([
+            MenuItem::action("New Note", NewNote),
+            MenuItem::action("New Board", NewBoard),
+            MenuItem::action("New Folder", NewFolder),
+            MenuItem::action("Save", Save),
+            MenuItem::separator(),
+            MenuItem::action("New Window", NewWindow),
+            MenuItem::action("Switch Vault…", SwitchVault),
+            MenuItem::action("Open Folder…", OpenFolder),
+            MenuItem::action("Open Folder in New Window…", OpenFolderInNewWindow),
+            MenuItem::action("Close Tab", CloseTab),
+            MenuItem::action("Close Other Tabs", CloseOtherTabs),
+            MenuItem::action("Close Tabs to the Right", CloseTabsToRight),
+            MenuItem::action("Close Tabs to the Left", CloseTabsToLeft),
+            MenuItem::action("Close Vault", CloseVault),
+        ]),
+        // the editor's own actions: a note's text field takes them
+        Menu::new("Edit").items([
+            MenuItem::action("Undo", input::Undo),
+            MenuItem::action("Redo", input::Redo),
+            MenuItem::separator(),
+            MenuItem::action("Cut", input::Cut),
+            MenuItem::action("Copy", input::Copy),
+            MenuItem::action("Paste", input::Paste),
+            MenuItem::separator(),
+            MenuItem::action("Select All", input::SelectAll),
+        ]),
+        Menu::new("Go").items([
+            MenuItem::action("Open File…", QuickOpenFile),
+            MenuItem::action("Command Palette…", CommandPalette),
+            MenuItem::action("Search in Vault", SearchVault),
+            MenuItem::separator(),
+            MenuItem::action("Next Tab", NextTab),
+            MenuItem::action("Previous Tab", PreviousTab),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action("Files", ShowFiles),
+            MenuItem::action("Search", SearchVault),
+            MenuItem::action("Links and Backlinks", ShowLinks),
+            MenuItem::action("Tags", ShowTags),
+            MenuItem::action("Toggle Sidebar", ToggleSidebar),
+        MenuItem::separator(),
+        MenuItem::action("Vim Mode", ToggleVimMode).checked(vim_note::enabled(cx)),
+            MenuItem::separator(),
+            MenuItem::action("Editor Only", ShowEditor),
+            MenuItem::action("Editor and Preview", ShowSplit),
+            MenuItem::action("Preview Only", ShowPreview),
+            MenuItem::separator(),
+            MenuItem::action("Cycle Layout", CycleView),
+        ]),
+    ];
+    cx.set_menus(menus);
 }

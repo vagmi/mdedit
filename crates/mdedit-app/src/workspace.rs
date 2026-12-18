@@ -438,6 +438,11 @@ impl Workspace {
                     let from = doc.read(cx).path().to_string();
                     this.open_link(target.clone(), &from, window, cx);
                 }
+                DocEvent::Close => {
+                    if let Some(ix) = this.docs.iter().position(|d| d == doc) {
+                        this.close_tab_at(ix, window, cx);
+                    }
+                }
             },
         );
         self.doc_subscriptions.insert(doc.entity_id(), subscription);
@@ -899,6 +904,10 @@ impl Workspace {
             ("Sidebar: links and backlinks".into(), Box::new(ShowLinks)),
             ("Sidebar: tags".into(), Box::new(ShowTags)),
             ("Sidebar: show or hide".into(), Box::new(ToggleSidebar)),
+            (
+                if crate::vim_note::enabled(cx) { "Vim mode: turn off" } else { "Vim mode: turn on" }.into(),
+                Box::new(crate::ToggleVimMode),
+            ),
             ("Switch vault…".into(), Box::new(crate::SwitchVault)),
             ("Open another vault…".into(), Box::new(OpenFolder)),
             ("Open folder in new window…".into(), Box::new(crate::OpenFolderInNewWindow)),
