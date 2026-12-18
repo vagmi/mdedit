@@ -16,6 +16,6 @@ pub use fs_ops::{DiskCheck, content_hash};
 pub use names::NameIndex;
 pub use recent::RecentVaults;
 pub use tree::Node;
-pub use vault::{Vault, VaultConfig, VaultError};
+pub use vault::{OpenTarget, Vault, VaultConfig, VaultError, locate};
 pub use watcher::{VaultEvent, VaultWatcher};
 pub use workspace_state::WorkspaceState;

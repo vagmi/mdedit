@@ -1,9 +1,9 @@
 //! Top-level window view: the welcome screen until a vault is open, then the
-//! vault workspace. Each window holds one vault; `OpenVaults` knows which
-//! window has which, so opening a vault that's already open brings its
-//! window forward instead of opening it twice.
+//! vault workspace. Each window holds one vault; `AppWindows` knows them,
+//! so opening a vault that's already open brings its window forward instead
+//! of opening it twice. `open_paths` is where `mdedit <path>` and the
+//! system's "open this folder / file" requests arrive.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::theme::Theme;
@@ -15,7 +15,7 @@ use mdedit_core::{RecentVaults, Vault};
 use crate::palette::Palette;
 use crate::welcome::Welcome;
 use crate::workspace::Workspace;
-use crate::{CloseVault, NewWindow, OpenFolder, OpenFolderInNewWindow, SwitchVault};
+use crate::{CloseVault, InstallCommand, NewWindow, OpenFolder, OpenFolderInNewWindow, SwitchVault, UninstallCommand};
 
 /// Open the vault at `path`, here (switching away from this window's vault)
 /// or in a new window. A vault open in another window is brought forward.
@@ -26,31 +26,81 @@ pub struct OpenVault {
     pub new_window: bool,
 }
 
-/// The vaults open in this app, by root, and their windows.
+/// The app's windows and their views.
 #[derive(Default)]
-struct OpenVaults(HashMap<PathBuf, AnyWindowHandle>);
+struct AppWindows(Vec<(AnyWindowHandle, WeakEntity<MdeditApp>)>);
 
-impl Global for OpenVaults {}
+impl Global for AppWindows {}
 
 /// Forgets the windows that have closed.
 pub fn forget_closed_windows(cx: &mut App) {
     let live = cx.windows();
-    if let Some(open) = cx.try_global::<OpenVaults>().map(|o| o.0.clone()) {
-        let kept = open.into_iter().filter(|(_, w)| live.contains(w)).collect();
-        cx.set_global(OpenVaults(kept));
+    if let Some(w) = cx.try_global::<AppWindows>().map(|w| w.0.clone()) {
+        let kept = w.into_iter().filter(|(h, e)| live.contains(h) && e.upgrade().is_some()).collect();
+        cx.set_global(AppWindows(kept));
     }
+}
+
+/// The open windows and their views.
+fn app_windows(cx: &App) -> Vec<(AnyWindowHandle, Entity<MdeditApp>)> {
+    let live = cx.windows();
+    cx.try_global::<AppWindows>()
+        .map(|w| w.0.iter().filter(|(h, _)| live.contains(h)).filter_map(|(h, e)| Some((*h, e.upgrade()?))).collect())
+        .unwrap_or_default()
 }
 
 /// The window, other than `except`, that has the vault at `path` open.
 fn window_with(path: &Path, except: Option<AnyWindowHandle>, cx: &App) -> Option<AnyWindowHandle> {
+    vault_window(path, except, cx).map(|(w, _)| w)
+}
+
+fn vault_window(path: &Path, except: Option<AnyWindowHandle>, cx: &App) -> Option<(AnyWindowHandle, Entity<MdeditApp>)> {
     let root = std::fs::canonicalize(path).ok()?;
-    let w = *cx.try_global::<OpenVaults>()?.0.get(&root)?;
-    (Some(w) != except && cx.windows().contains(&w)).then_some(w)
+    app_windows(cx).into_iter().find(|(w, app)| Some(*w) != except && app.read(cx).vault_root(cx).as_deref() == Some(root.as_path()))
 }
 
 fn bring_forward(w: AnyWindowHandle, cx: &mut App) {
     w.update(cx, |_, window, _| window.activate_window()).ok();
 }
+
+/// Opens each of `paths` as `mdedit_core::locate` finds it: in the window
+/// that has its vault open, else in a window still on the welcome screen,
+/// else in a new window; a file opens in a tab.
+pub fn open_paths(paths: Vec<PathBuf>, cx: &mut App) {
+    for path in paths {
+        match mdedit_core::locate(&path) {
+            Ok(t) => open_target(t, cx),
+            Err(err) => eprintln!("mdedit: can't open {}: {err}", path.display()),
+        }
+    }
+}
+
+fn open_target(t: mdedit_core::OpenTarget, cx: &mut App) {
+    let welcome = || app_windows(cx).into_iter().find(|(_, app)| app.read(cx).vault_root(cx).is_none());
+    if let Some((w, app)) = vault_window(&t.root, None, cx).or_else(welcome) {
+        w.update(cx, |_, window, cx| {
+            window.activate_window();
+            app.update(cx, |app, cx| {
+                app.open_vault(&t.root, window, cx);
+                if let Some(file) = &t.file {
+                    app.open_file(file, window, cx);
+                }
+            });
+        })
+        .ok();
+        return;
+    }
+    new_window(Some(t), cx);
+}
+
+/// The `file://` URLs the system asks the app to open, as paths.
+pub fn paths_of_urls(urls: &[String]) -> Vec<PathBuf> {
+    urls.iter()
+        .filter_map(|u| u.strip_prefix("file://"))
+        .map(|p| PathBuf::from(percent_encoding::percent_decode_str(p.strip_prefix("localhost").unwrap_or(p)).decode_utf8_lossy().into_owned()))
+        .collect()
+}
+
 
 /// The recent vaults as saved (another window may have changed them),
 /// those gone from disk left out.
@@ -63,10 +113,16 @@ pub fn recent_vaults() -> Vec<PathBuf> {
 /// A new window, on the vault at `path` (brought forward if it's open
 /// already) or on the welcome screen.
 pub fn open_window(path: Option<PathBuf>, cx: &mut App) {
-    if let Some(w) = path.as_deref().and_then(|p| window_with(p, None, cx)) {
-        bring_forward(w, cx);
-        return;
+    match path {
+        Some(p) => match vault_window(&p, None, cx) {
+            Some((w, _)) => bring_forward(w, cx),
+            None => new_window(Some(mdedit_core::OpenTarget { root: p, file: None }), cx),
+        },
+        None => new_window(None, cx),
     }
+}
+
+fn new_window(target: Option<mdedit_core::OpenTarget>, cx: &mut App) {
     // each new window a little below and right of the last
     let offset = px(28.) * (cx.windows().len() as f32);
     let mut bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
@@ -77,13 +133,18 @@ pub fn open_window(path: Option<PathBuf>, cx: &mut App) {
         ..TitleBar::window_options()
     };
     gpui_kit::open_window(options, cx, move |window, cx| {
-        cx.new(|cx| {
+        let app = cx.new(|cx| {
             let mut app = MdeditApp::new(window, cx);
-            if let Some(path) = &path {
-                app.open_vault(path, window, cx);
+            if let Some(t) = &target {
+                app.open_vault(&t.root, window, cx);
+                if let Some(file) = &t.file {
+                    app.open_file(file, window, cx);
+                }
             }
             app
-        })
+        });
+        cx.default_global::<AppWindows>().0.push((window.window_handle(), app.downgrade()));
+        app
     })
     .detach_and_log_err(cx);
 }
@@ -216,8 +277,6 @@ impl MdeditApp {
                 }
                 window.set_window_title(&vault.name());
                 self.leave_vault(cx);
-                let (root, handle) = (vault.root().to_path_buf(), self.handle);
-                cx.default_global::<OpenVaults>().0.insert(root, handle);
                 self.screen = Screen::Vault(cx.new(|cx| Workspace::new(vault, window, cx)));
             }
             Err(err) => self.error = Some(err.to_string().into()),
@@ -236,12 +295,21 @@ impl MdeditApp {
     fn leave_vault(&mut self, cx: &mut Context<Self>) {
         if let Screen::Vault(ws) = &self.screen {
             ws.update(cx, |ws, cx| ws.save_all(cx));
-            let root = ws.read(cx).vault().root().to_path_buf();
-            let handle = self.handle;
-            let open = &mut cx.default_global::<OpenVaults>().0;
-            if open.get(&root) == Some(&handle) {
-                open.remove(&root);
-            }
+        }
+    }
+
+    /// This window's vault, if one is open.
+    pub fn vault_root(&self, cx: &App) -> Option<PathBuf> {
+        match &self.screen {
+            Screen::Vault(ws) => Some(ws.read(cx).vault().root().to_path_buf()),
+            Screen::Welcome(_) => None,
+        }
+    }
+
+    /// Opens `file` (vault-relative) in a tab of this window's vault.
+    pub fn open_file(&mut self, file: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Screen::Vault(ws) = &self.screen {
+            ws.update(cx, |ws, cx| ws.open_path(file, window, cx));
         }
     }
 
@@ -259,6 +327,29 @@ impl MdeditApp {
 
     fn open_folder_in_new_window(&mut self, _: &OpenFolderInNewWindow, window: &mut Window, cx: &mut Context<Self>) {
         self.prompt_open_in(true, window, cx);
+    }
+
+    /// "Install Command Line Tool…": links `mdedit` into /usr/local/bin
+    /// (`cli`), off the main thread (the admin prompt waits for the user).
+    fn install_command(&mut self, _: &InstallCommand, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(script) = crate::cli::script_in_bundle() else {
+            notify(Err(anyhow::anyhow!("The command can only be installed from mdedit.app (this build isn't bundled).")), window, cx);
+            return;
+        };
+        self.run_cli(move || crate::cli::install(&script), window, cx);
+    }
+
+    fn uninstall_command(&mut self, _: &UninstallCommand, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_cli(crate::cli::uninstall, window, cx);
+    }
+
+    fn run_cli(&mut self, job: impl FnOnce() -> anyhow::Result<String> + Send + 'static, window: &mut Window, cx: &mut Context<Self>) {
+        let task = cx.background_spawn(async move { job() });
+        cx.spawn_in(window, async move |_, cx| {
+            let result = task.await;
+            cx.update(|window, cx| notify(result, window, cx)).ok();
+        })
+        .detach();
     }
 
     /// The vault picker (⌥⌘O): the recent vaults but this one, then the
@@ -332,6 +423,8 @@ impl Render for MdeditApp {
             .on_action(cx.listener(Self::new_window))
             .on_action(cx.listener(Self::open_folder_in_new_window))
             .on_action(cx.listener(Self::switch_vault))
+            .on_action(cx.listener(Self::install_command))
+            .on_action(cx.listener(Self::uninstall_command))
             .child(
                 TitleBar::new().child(
                     h_flex()
@@ -353,6 +446,16 @@ impl Render for MdeditApp {
                 )
             })
             .child(div().flex_1().min_h_0().child(body))
+    }
+}
+
+/// What a command did, as a notification.
+fn notify(result: anyhow::Result<String>, window: &mut Window, cx: &mut App) {
+    use gpui_kit::component::WindowExt as _;
+    use gpui_kit::component::notification::Notification;
+    match result {
+        Ok(msg) => window.push_notification(Notification::success(msg), cx),
+        Err(err) => window.push_notification(Notification::error(format!("{err:#}")), cx),
     }
 }
 

@@ -6,7 +6,8 @@ name: macOS app
 # are set up) the app is ad-hoc signed and the run still uploads it.
 #
 # Run it by hand (Actions › macOS app › Run workflow), or push a tag `v*`.
-# With a tag, the dmg and its checksum are published as a GitHub Release.
+# With a tag, the dmg and its checksum are published as a GitHub Release,
+# marked latest, with notes generated from the commits since the last one.
 #
 # Secrets (the same names as uraijs's CLI workflow):
 #   APPLE_DEVELOPER_CERTIFICATE_P12_BASE64   the Developer ID Application cert + key, base64
@@ -145,8 +146,11 @@ jobs:
         with:
           tag_name: ${{ env.TAG }}
           name: mdedit ${{ env.TAG }}
-          draft: true
-          prerelease: false
+          draft: false
+          # a tag like v0.2.0-beta.1 is published as a pre-release, and not as latest
+          prerelease: ${{ contains(env.TAG, '-') }}
+          make_latest: ${{ !contains(env.TAG, '-') }}
+          generate_release_notes: true
           files: release/*
           body: |
             ## mdedit ${{ env.TAG }}

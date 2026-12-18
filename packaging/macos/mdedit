@@ -1,0 +1,59 @@
+#!/bin/bash
+# The `mdedit` shell command (installed by mdedit › Install Command Line
+# Tool…, which links /usr/local/bin/mdedit here). Hands each path to the
+# mdedit app, launching it if needed: a folder opens as a vault, or in the
+# vault above it (a folder with .mdedit/config.toml); a file opens in a tab
+# of its vault.
+#
+#   mdedit .            open this folder
+#   mdedit notes/a.md   open a.md in its vault
+#   mdedit              bring mdedit forward
+set -euo pipefail
+
+usage() {
+  echo "usage: mdedit [folder or file ...]"
+  echo "Opens each folder as an mdedit vault (or the vault it's in), and each file in its vault."
+}
+
+case "${1:-}" in
+  -h | --help) usage; exit 0 ;;
+esac
+
+# this script's own location, through the /usr/local/bin link
+self="$0"
+while [ -L "$self" ]; do
+  target=$(readlink "$self")
+  case "$target" in
+    /*) self="$target" ;;
+    *) self="$(dirname "$self")/$target" ;;
+  esac
+done
+app=$(cd "$(dirname "$self")/../../.." && pwd -P)
+case "$app" in
+  *.app) ;;
+  *) echo "mdedit: can't find mdedit.app around $self" >&2; exit 1 ;;
+esac
+
+if [ "${1:-}" = -v ] || [ "${1:-}" = --version ]; then
+  /usr/bin/defaults read "$app/Contents/Info" CFBundleShortVersionString
+  exit 0
+fi
+
+if [ $# -eq 0 ]; then
+  exec /usr/bin/open -a "$app"
+fi
+
+paths=()
+for p in "$@"; do
+  if [ ! -e "$p" ]; then
+    echo "mdedit: $p: no such file or folder" >&2
+    exit 1
+  fi
+  # absolute, so the app (with its own working folder) finds it
+  if [ -d "$p" ]; then
+    paths+=("$(cd "$p" && pwd -P)")
+  else
+    paths+=("$(cd "$(dirname "$p")" && pwd -P)/$(basename "$p")")
+  fi
+done
+exec /usr/bin/open -a "$app" "${paths[@]}"

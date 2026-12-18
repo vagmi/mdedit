@@ -56,6 +56,41 @@ impl VaultConfig {
     }
 }
 
+/// Where a path given to mdedit (`mdedit <path>`, or a folder or file the
+/// system asks it to open) leads: a vault, and a file in it to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenTarget {
+    /// The vault folder (canonical).
+    pub root: PathBuf,
+    /// The file to open, relative to `root` with `/`; `None` for a folder.
+    pub file: Option<String>,
+}
+
+/// The vault `path` belongs to: the nearest folder at or above it with a
+/// `.mdedit/config.toml` that has a vault id. Without one, a folder becomes
+/// a vault itself, and a file's folder does.
+pub fn locate(path: &Path) -> std::io::Result<OpenTarget> {
+    let path = fs::canonicalize(path)?;
+    let start = if path.is_dir() { path.as_path() } else { path.parent().unwrap_or(&path) };
+    let root = start
+        .ancestors()
+        .find(|dir| is_vault(dir))
+        .unwrap_or(start)
+        .to_path_buf();
+    let file = (!path.is_dir())
+        .then(|| crate::paths::to_rel(&root, &path))
+        .flatten();
+    Ok(OpenTarget { root, file })
+}
+
+/// `dir` has a vault config with an id.
+fn is_vault(dir: &Path) -> bool {
+    fs::read_to_string(dir.join(META_DIR).join(CONFIG_FILE))
+        .ok()
+        .and_then(|text| toml::from_str::<VaultConfig>(&text).ok())
+        .is_some()
+}
+
 #[derive(Debug, Clone)]
 pub struct Vault {
     root: PathBuf,
@@ -137,6 +172,37 @@ mod tests {
         let second = Vault::open(dir.path()).unwrap();
         assert_eq!(first.id(), second.id());
         assert_eq!(first.root(), second.root());
+    }
+
+    #[test]
+    fn locate_finds_the_enclosing_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let sub = dir.path().join("notes/deep");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("a b.md"), "# hi").unwrap();
+        // a file deep inside: the vault, and the file relative to it
+        let t = locate(&sub.join("a b.md")).unwrap();
+        assert_eq!(t.root, vault.root());
+        assert_eq!(t.file.as_deref(), Some("notes/deep/a b.md"));
+        // a folder inside: the vault, no file
+        let t = locate(&sub).unwrap();
+        assert_eq!((t.root.as_path(), t.file), (vault.root(), None));
+    }
+
+    #[test]
+    fn locate_without_a_vault_uses_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        fs::write(root.join("todo.md"), "").unwrap();
+        assert_eq!(locate(&root).unwrap(), OpenTarget { root: root.clone(), file: None });
+        assert_eq!(locate(&root.join("todo.md")).unwrap(), OpenTarget { root: root.clone(), file: Some("todo.md".into()) });
+        // a `.mdedit` folder without a config (or a broken one) isn't a vault
+        let inner = root.join("inner");
+        fs::create_dir_all(inner.join(META_DIR)).unwrap();
+        fs::write(inner.join(".mdedit/config.toml"), "id = 3").unwrap();
+        assert_eq!(locate(&inner).unwrap().root, inner);
+        assert!(locate(&root.join("missing.md")).is_err());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 mod app;
 mod assets;
 mod attachments;
+mod cli;
 mod board_pictures;
 mod dialogs;
 mod doc;
@@ -23,6 +24,8 @@ actions!(
         SwitchVault,
         NewWindow,
         OpenFolderInNewWindow,
+        InstallCommand,
+        UninstallCommand,
         Save,
         NewNote,
         NewBoard,
@@ -47,11 +50,25 @@ actions!(
 );
 
 fn main() {
-    // `mdedit [folder]` opens the folder as a vault straight away.
-    let initial_vault = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+    // `mdedit <folder or file> …` opens each in its vault straight away (the
+    // vault above it, or the folder itself); the shell command (`cli.rs`)
+    // sends its paths through the system instead, to the running app.
+    let initial: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(std::path::PathBuf::from).collect();
 
-    gpui_kit::application()
-        .with_assets(assets::Assets)
+    // the folders and files the system asks the app to open (`open -a`, the
+    // shell command, a drop on the Dock icon), passed into the app
+    let (urls_tx, urls_rx) = async_channel::unbounded::<Vec<String>>();
+    let application = gpui_kit::application().with_assets(assets::Assets);
+    application.on_open_urls(move |urls| {
+        let _ = urls_tx.try_send(urls);
+    });
+    application.on_reopen(|cx| {
+        // the Dock icon clicked with no window open
+        if cx.windows().is_empty() {
+            app::open_window(None, cx);
+        }
+    });
+    application
         .run(move |cx| {
             gpui_kit::init(cx);
 
@@ -84,7 +101,12 @@ fn main() {
             ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.set_menus(vec![
-                Menu::new("mdedit").items([MenuItem::action("Quit mdedit", Quit)]),
+                Menu::new("mdedit").items([
+                    MenuItem::action("Install Command Line Tool…", InstallCommand),
+                    MenuItem::action("Uninstall Command Line Tool", UninstallCommand),
+                    MenuItem::separator(),
+                    MenuItem::action("Quit mdedit", Quit),
+                ]),
                 Menu::new("File").items([
                     MenuItem::action("New Note", NewNote),
                     MenuItem::action("New Board", NewBoard),
@@ -141,7 +163,18 @@ fn main() {
             })
             .detach();
 
-            app::open_window(initial_vault, cx);
+            if initial.is_empty() {
+                app::open_window(None, cx);
+            } else {
+                app::open_paths(initial, cx);
+            }
+            cx.spawn(async move |cx| {
+                while let Ok(urls) = urls_rx.recv().await {
+                    let paths = app::paths_of_urls(&urls);
+                    cx.update(|cx| app::open_paths(paths, cx));
+                }
+            })
+            .detach();
             cx.activate(true);
         });
 }

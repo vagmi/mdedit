@@ -47,6 +47,9 @@ strip -x "$app/Contents/MacOS/mdedit"
 sed -e "s/@VERSION@/$version/" -e "s/@BUILD@/$build/" "$here/Info.plist" > "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 cp "$here/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
+# the `mdedit` shell command (mdedit › Install Command Line Tool… links it)
+mkdir -p "$app/Contents/Resources/bin"
+install -m 0755 "$here/mdedit" "$app/Contents/Resources/bin/mdedit"
 printf 'APPL????' > "$app/Contents/PkgInfo"
 
 sign() {

@@ -898,6 +898,8 @@ impl Workspace {
             ("Open another vault…".into(), Box::new(OpenFolder)),
             ("Open folder in new window…".into(), Box::new(crate::OpenFolderInNewWindow)),
             ("New window".into(), Box::new(crate::NewWindow)),
+            ("Shell command: install 'mdedit' command in PATH".into(), Box::new(crate::InstallCommand)),
+            ("Shell command: uninstall 'mdedit' command from PATH".into(), Box::new(crate::UninstallCommand)),
             ("Close vault".into(), Box::new(CloseVault)),
             ("Quit mdedit".into(), Box::new(Quit)),
         ];
