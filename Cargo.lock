@@ -828,7 +828,7 @@ dependencies = [
 
 [[package]]
 name = "board-editor"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -847,7 +847,7 @@ dependencies = [
 
 [[package]]
 name = "board-model"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "allsorts",
  "anyhow",
@@ -4245,7 +4245,7 @@ dependencies = [
 
 [[package]]
 name = "mdedit-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4261,7 +4261,7 @@ dependencies = [
 
 [[package]]
 name = "mdedit-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -4285,7 +4285,7 @@ dependencies = [
 
 [[package]]
 name = "mdedit-markdown"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mdedit-core",
  "percent-encoding",
@@ -4294,15 +4294,15 @@ dependencies = [
 
 [[package]]
 name = "mdedit-plugin-host"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "mdedit-sync-plugin"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "mdedit-sync-server"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "memchr"
