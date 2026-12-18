@@ -30,7 +30,7 @@ use crate::quick_open::{Choice, QuickOpen};
 use crate::search_panel::{SearchEvent, SearchPanel};
 use crate::{
     CloseOtherTabs, CloseTab, CloseTabsToLeft, CloseTabsToRight, CloseVault, CommandPalette, CycleView, NewBoard, NewFolder, NewNote, NextTab,
-    OpenFolder, PreviousTab, QuickOpenFile, Quit, Save, SearchVault, ShowEditor, ShowFiles,
+    OpenFolder, PreviousTab, QuickOpenFile, Quit, Save, SearchVault, ShowEditor, ShowFiles, ToggleSidebar,
     ShowLinks, ShowPreview, ShowSplit, ShowTags,
 };
 use anyhow::Context as _;
@@ -48,6 +48,8 @@ pub struct Workspace {
     vault: Vault,
     tree: Entity<TreeState>,
     expanded: HashSet<String>,
+    /// The sidebar is hidden (⌘B); kept in `workspace.json`.
+    sidebar_hidden: bool,
     /// Paths of folders in the last scan.
     folders: HashSet<String>,
     docs: Vec<Entity<Doc>>,
@@ -149,6 +151,7 @@ impl Workspace {
             vault,
             tree,
             expanded: state.expanded.into_iter().collect(),
+            sidebar_hidden: state.sidebar_hidden,
             folders: HashSet::new(),
             docs: Vec::new(),
             doc_subscriptions: HashMap::new(),
@@ -213,6 +216,7 @@ impl Workspace {
                 .collect(),
             active: self.active_path(cx),
             expanded,
+            sidebar_hidden: self.sidebar_hidden,
         };
         if let Err(err) = state.save(&self.vault) {
             eprintln!("mdedit: could not save workspace state: {err:#}");
@@ -894,6 +898,7 @@ impl Workspace {
             ("Sidebar: files".into(), Box::new(ShowFiles)),
             ("Sidebar: links and backlinks".into(), Box::new(ShowLinks)),
             ("Sidebar: tags".into(), Box::new(ShowTags)),
+            ("Sidebar: show or hide".into(), Box::new(ToggleSidebar)),
             ("Switch vault…".into(), Box::new(crate::SwitchVault)),
             ("Open another vault…".into(), Box::new(OpenFolder)),
             ("Open folder in new window…".into(), Box::new(crate::OpenFolderInNewWindow)),
@@ -921,7 +926,23 @@ impl Workspace {
         }
     }
 
+    /// ⌘B: hides the sidebar, or shows it again. Focus in the sidebar (its
+    /// search field) moves to the note when it hides.
+    fn on_toggle_sidebar(&mut self, _: &ToggleSidebar, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_hidden = !self.sidebar_hidden;
+        if self.sidebar_hidden {
+            self.focus_current(window, cx);
+        }
+        self.persist(cx);
+        cx.notify();
+    }
+
     fn show_sidebar(&mut self, view: SidebarView, window: &mut Window, cx: &mut Context<Self>) {
+        // picking a sidebar view shows the sidebar (as VS Code does)
+        if self.sidebar_hidden {
+            self.sidebar_hidden = false;
+            self.persist(cx);
+        }
         self.sidebar = view;
         if view == SidebarView::Search {
             self.search
@@ -1587,16 +1608,23 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::on_show_files))
             .on_action(cx.listener(Self::on_show_links))
             .on_action(cx.listener(Self::on_show_tags))
-            .child(
-                h_resizable("workspace-split")
-                    .child(
-                        resizable_panel()
-                            .size(px(260.))
-                            .size_range(px(160.)..px(520.))
-                            .child(self.render_sidebar(cx)),
+            .on_action(cx.listener(Self::on_toggle_sidebar))
+            .map(|this| {
+                if self.sidebar_hidden {
+                    this.child(main)
+                } else {
+                    this.child(
+                        h_resizable("workspace-split")
+                            .child(
+                                resizable_panel()
+                                    .size(px(260.))
+                                    .size_range(px(160.)..px(520.))
+                                    .child(self.render_sidebar(cx)),
+                            )
+                            .child(resizable_panel().child(main)),
                     )
-                    .child(resizable_panel().child(main)),
-            )
+                }
+            })
     }
 }
 

@@ -1,4 +1,5 @@
-//! Per-vault UI state (`.mdedit/workspace.json`): open tabs and the active one.
+//! Per-vault UI state (`.mdedit/workspace.json`): open tabs and the active
+//! one, the tree's open folders, and whether the sidebar is hidden.
 
 use std::fs;
 
@@ -12,6 +13,9 @@ pub struct WorkspaceState {
     pub active: Option<String>,
     #[serde(default)]
     pub expanded: Vec<String>,
+    /// The sidebar is hidden (⌘B).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sidebar_hidden: bool,
 }
 
 impl WorkspaceState {

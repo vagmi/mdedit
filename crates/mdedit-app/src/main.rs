@@ -46,6 +46,7 @@ actions!(
         ShowFiles,
         ShowLinks,
         ShowTags,
+        ToggleSidebar,
     ]
 );
 
@@ -98,6 +99,7 @@ fn main() {
                 KeyBinding::new("cmd-1", ShowEditor, None),
                 KeyBinding::new("cmd-2", ShowSplit, None),
                 KeyBinding::new("cmd-3", ShowPreview, None),
+                KeyBinding::new("cmd-b", ToggleSidebar, None),
             ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.set_menus(vec![
@@ -147,6 +149,7 @@ fn main() {
                     MenuItem::action("Search", SearchVault),
                     MenuItem::action("Links and Backlinks", ShowLinks),
                     MenuItem::action("Tags", ShowTags),
+                    MenuItem::action("Toggle Sidebar", ToggleSidebar),
                     MenuItem::separator(),
                     MenuItem::action("Editor Only", ShowEditor),
                     MenuItem::action("Editor and Preview", ShowSplit),
